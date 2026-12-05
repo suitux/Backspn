@@ -36,6 +36,7 @@ pub use backspn_sampler::{
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, SampleFormat, StreamConfig, SupportedBufferSize};
 pub mod input;
+mod load_fade;
 pub mod loop_recorder;
 mod metronome;
 mod midi_clock;
@@ -277,6 +278,10 @@ pub struct Renderer {
     loop_source: Box<[f32]>,
     outputs: Outputs,
     fx_return: Box<[f32]>,
+    /// A load waiting for its deck to fade out (`load_fade`), and the
+    /// frames it has waited.
+    held: Option<Command>,
+    held_frames: usize,
 }
 
 #[derive(Debug)]
@@ -339,6 +344,8 @@ pub fn channel(sample_rate: u32) -> (Renderer, Controller) {
         epoch: Instant::now(),
         outputs: Outputs::Internal,
         fx_return: buffer(),
+        held: None,
+        held_frames: 0,
     };
     let controller = Controller {
         commands: cmd_tx,
@@ -364,6 +371,9 @@ impl Renderer {
                 started + Duration::from_secs_f64(done as f64 / f64::from(self.sample_rate));
             done += frames;
             self.render_block(frames);
+            if self.held.is_some() {
+                self.held_frames += frames;
+            }
             if let Outputs::External(pairs) = self.outputs {
                 self.write_external(block, channels, &pairs);
                 continue;
@@ -425,7 +435,15 @@ impl Renderer {
     }
 
     fn drain_commands(&mut self) {
-        while let Ok(command) = self.commands.pop() {
+        let mut released = match self.held.take() {
+            Some(held) if self.still_fading(&held) => {
+                self.held = Some(held);
+                return;
+            }
+            held => held,
+        };
+        self.held_frames = 0;
+        while let Some(command) = self.next_command(&mut released) {
             match command {
                 Command::Deck(i, command) => {
                     if let Some(deck) = self.decks.get_mut(i)

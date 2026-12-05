@@ -594,6 +594,12 @@ impl Deck {
         self.target_transport() != Transport::Stopped
     }
 
+    /// Whether the deck makes a sound now (playing, fading, scratching):
+    /// cutting it would click.
+    pub fn audible(&self) -> bool {
+        self.track.is_some() && self.gain > 0.0
+    }
+
     pub fn set_tempo(&mut self, tempo: f64) {
         if tempo.is_finite() {
             self.tempo = tempo.clamp(MIN_TEMPO, MAX_TEMPO);
