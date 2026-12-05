@@ -260,9 +260,7 @@ fn tracks_at(lib: &ExternalLibrary, at: &[usize]) -> Vec<usize> {
     if at.is_empty() {
         (0..lib.tracks.len()).collect()
     } else {
-        node_at(lib, at)
-            .map(ExternalNode::all_tracks)
-            .unwrap_or_default()
+        node_at(lib, at).map_or_default(ExternalNode::all_tracks)
     }
 }
 
@@ -622,10 +620,7 @@ impl Browser {
             return;
         };
         let (label, status, path) = (lib.label(), lib.status(), lib.path.clone());
-        let top: Vec<ExternalNode> = lib
-            .library()
-            .map(|l| l.playlists.clone())
-            .unwrap_or_default();
+        let top: Vec<ExternalNode> = lib.library().map_or_default(|l| l.playlists.clone());
         let icon = if kind == Outside::Music {
             "♫"
         } else {

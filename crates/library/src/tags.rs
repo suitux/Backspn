@@ -44,8 +44,7 @@ pub fn read(path: &Path) -> Option<FileTags> {
     let mut tags = file
         .primary_tag()
         .or_else(|| file.first_tag())
-        .map(from_tag)
-        .unwrap_or_default();
+        .map_or_default(from_tag);
     if let Some(raw) = first_popm(path, file.file_type()) {
         tags.rating = raw;
     }
@@ -94,8 +93,7 @@ fn from_tag(tag: &Tag) -> FileTags {
         catalog_no: text(ItemKey::CatalogNumber),
         release_date: tag
             .date()
-            .map(|d| release_date(d.year, d.month, d.day))
-            .unwrap_or_default(),
+            .map_or_default(|d| release_date(d.year, d.month, d.day)),
         track_number: tag.track(),
         bpm: [ItemKey::Bpm, ItemKey::IntegerBpm]
             .into_iter()
@@ -241,14 +239,12 @@ fn fill(tag: &mut Tag, t: &TrackRow, notation: KeyNotation) {
     let key = t
         .musical_key
         .and_then(MusicalKey::from_value)
-        .map(|k| k.name(notation))
-        .unwrap_or_default();
+        .map_or_default(|k| k.name(notation));
     text(ItemKey::InitialKey, &key);
     let bpm = t
         .bpm
         .filter(|b| *b > 0.0)
-        .map(|b| format!("{}", b.round()))
-        .unwrap_or_default();
+        .map_or_default(|b| format!("{}", b.round()));
     text(ItemKey::Bpm, "");
     text(ItemKey::IntegerBpm, &bpm);
     tag.remove_key(ItemKey::Year);

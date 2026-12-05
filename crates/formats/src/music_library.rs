@@ -163,7 +163,7 @@ pub fn parse(input: &str) -> Result<MusicLibrary, Error> {
         })?;
     let top = dict(top);
     let mut tracks = Vec::new();
-    for (key, t) in get(&top, "Tracks").map(dict).unwrap_or_default() {
+    for (key, t) in get(&top, "Tracks").map_or_default(dict) {
         let t = dict(t);
         if flag(&t, "Movie") || !is_music_kind(&text(&t, "Kind")) {
             continue;
@@ -193,16 +193,14 @@ pub fn parse(input: &str) -> Result<MusicLibrary, Error> {
             if int(&p, "Distinguished Kind") != 0 {
                 continue;
             }
-            let ids = get(&p, "Playlist Items")
-                .map(|items| {
-                    items
-                        .children
-                        .iter()
-                        .filter(|c| c.name == "dict")
-                        .map(|i| int(&dict(i), "Track ID"))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let ids = get(&p, "Playlist Items").map_or_default(|items| {
+                items
+                    .children
+                    .iter()
+                    .filter(|c| c.name == "dict")
+                    .map(|i| int(&dict(i), "Track ID"))
+                    .collect()
+            });
             let parent = text(&p, "Parent Persistent ID");
             playlists.push(MusicPlaylist {
                 name: text(&p, "Name"),
