@@ -601,16 +601,13 @@ impl Browser {
                     vec![node]
                 };
                 let mut seen = HashSet::new();
-                self.lib
-                    .as_ref()
-                    .map(|lib| {
-                        lists
-                            .into_iter()
-                            .flat_map(|list| lib.node_tracks_in(list, &cx).unwrap_or_default())
-                            .filter(|id| !folder || seen.insert(*id))
-                            .collect()
-                    })
-                    .unwrap_or_default()
+                self.lib.as_ref().map_or_default(|lib| {
+                    lists
+                        .into_iter()
+                        .flat_map(|list| lib.node_tracks_in(list, &cx).unwrap_or_default())
+                        .filter(|id| !folder || seen.insert(*id))
+                        .collect()
+                })
             }
             Source::Recordings => self.recorded_tracks(),
             Source::Loops => self.loop_tracks(),
@@ -618,14 +615,12 @@ impl Browser {
                 .sets
                 .iter()
                 .find(|s| s.id == id)
-                .map(backspn_library::SampleSetRow::distinct_tracks)
-                .unwrap_or_default(),
+                .map_or_default(backspn_library::SampleSetRow::distinct_tracks),
             Source::History(session) => {
                 let entries = self
                     .lib
                     .as_ref()
-                    .map(|lib| lib.history_entries(session).unwrap_or_default())
-                    .unwrap_or_default();
+                    .map_or_default(|lib| lib.history_entries(session).unwrap_or_default());
                 self.history_positions = entries
                     .iter()
                     .filter_map(|e| Some((e.track_id?, e.position)))

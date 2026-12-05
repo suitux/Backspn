@@ -282,8 +282,7 @@ impl App {
         let chosen = self
             .wizard
             .as_mut()
-            .map(|w| std::mem::take(&mut w.music))
-            .unwrap_or_default();
+            .map_or_default(|w| std::mem::take(&mut w.music));
         let mut added = false;
         for folder in chosen {
             if let Some(crate::browser::BrowserAction::FoldersChanged(list)) =

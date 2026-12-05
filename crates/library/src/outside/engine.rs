@@ -124,7 +124,7 @@ fn read_tracks(conn: &Connection, root: &Path) -> crate::Result<(Vec<i64>, Vec<E
             label: text(&v[7]),
             producer: text(&v[8]),
             remixer: text(&v[9]),
-            key_text: key.map(MusicalKey::open_key).unwrap_or_default(),
+            key_text: key.map_or_default(MusicalKey::open_key),
             musical_key: key.map(MusicalKey::value),
             bpm,
             duration_s: real(&v[12]).filter(|l| *l > 0.0),
@@ -175,8 +175,7 @@ fn rating(engine: i64) -> i64 {
 fn date(secs: Option<i64>) -> String {
     secs.and_then(|s| u64::try_from(s).ok())
         .filter(|s| *s > 0)
-        .map(|s| crate::clock::LocalTime::from_unix(s).date_text())
-        .unwrap_or_default()
+        .map_or_default(|s| crate::clock::LocalTime::from_unix(s).date_text())
 }
 
 fn read_performance(

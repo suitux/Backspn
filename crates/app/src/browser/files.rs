@@ -10,34 +10,30 @@ use super::{Browser, Source};
 use crate::modal::Ask;
 
 pub(super) fn audio_files(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|e| {
-                    e.file_type()
-                        .is_ok_and(|t| t.is_file() || (t.is_symlink() && e.path().is_file()))
-                })
-                .map(|e| e.path())
-                .filter(|p| !is_hidden(p) && crate::is_audio(p))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).map_or_default(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_type()
+                    .is_ok_and(|t| t.is_file() || (t.is_symlink() && e.path().is_file()))
+            })
+            .map(|e| e.path())
+            .filter(|p| !is_hidden(p) && crate::is_audio(p))
+            .collect()
+    });
     files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     files
 }
 
 pub(super) fn subfolders(dir: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                .map(|e| e.path())
-                .filter(|p| !is_hidden(p))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir).map_or_default(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .filter(|p| !is_hidden(p))
+            .collect()
+    });
     dirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     dirs
 }
@@ -616,8 +612,7 @@ impl Browser {
         let added: Vec<i64> = match &mut self.lib {
             Ok(lib) if !batch.is_empty() => lib
                 .add_read_files(batch)
-                .map(|ids| ids.into_iter().flatten().collect())
-                .unwrap_or_default(),
+                .map_or_default(|ids| ids.into_iter().flatten().collect()),
             _ => Vec::new(),
         };
         let refresh =
