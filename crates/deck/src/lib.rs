@@ -2,6 +2,7 @@ pub mod freeze;
 mod grid;
 mod keylock;
 mod loop_move;
+mod resample;
 
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ pub use keylock::KeylockRange;
 pub use loop_move::LoopEdge;
 
 use freeze::{Freeze, PadChange, SLICES, round_beat};
+use resample::Kernel;
 
 pub const DECLICK_S: f64 = 0.004;
 pub const HOTCUES: usize = 8;
@@ -271,6 +273,7 @@ pub struct Deck {
     stretch_in: Vec<Box<[f32]>>,
     prime_buf: Vec<Box<[f32]>>,
     layer_out: Vec<Box<[[f32; 2]]>>,
+    kernel: Kernel,
 }
 
 impl std::fmt::Debug for Deck {
@@ -339,6 +342,7 @@ impl Deck {
             layer_out: (0..layers)
                 .map(|_| vec![[0.0; 2]; SUB_BLOCK].into_boxed_slice())
                 .collect(),
+            kernel: Kernel::new(),
         }
     }
 
@@ -733,7 +737,9 @@ impl Deck {
                 (self.gain - self.gain_step).max(loud)
             };
             for (o, track) in out.iter_mut().zip(layers) {
-                let [l, r] = interpolate(track, self.position);
+                let [l, r] =
+                    self.kernel
+                        .sample(|k| track.frame(k), self.position, self.scratch_speed);
                 o[i] = [l * self.gain, r * self.gain];
             }
         }
@@ -778,7 +784,7 @@ impl Deck {
         let step = if self.reverse { -step } else { step };
         for i in segment {
             for (o, track) in out.iter_mut().zip(layers) {
-                o[i] = interpolate(track, self.position);
+                o[i] = self.kernel.sample(|k| track.frame(k), self.position, step);
             }
             self.position = looping.wrap(self.position, self.position + step);
         }
@@ -806,7 +812,7 @@ impl Deck {
             let mut read = start;
             let (input, _) = self.stretch_in[l].as_chunks_mut::<2>();
             for frame in &mut input[..n_in] {
-                *frame = interpolate(track, read);
+                *frame = self.kernel.sample(|k| track.frame(k), read, step);
                 read = looping.wrap(read, read + step);
             }
             self.read = read;
@@ -843,7 +849,7 @@ impl Deck {
             let (buf, _) = self.prime_buf[l].as_chunks_mut::<2>();
             pos = processing;
             for frame in &mut buf[..frames] {
-                *frame = interpolate(track, pos);
+                *frame = self.kernel.sample(|k| track.frame(k), pos, step);
                 pos += step;
             }
             self.stretchers[l].prime(&self.prime_buf[l][..2 * frames], self.tempo);
@@ -1411,21 +1417,6 @@ impl Deck {
             .as_ref()
             .is_some_and(|t| self.position >= t.main().frames() as f64)
     }
-}
-
-#[inline]
-fn interpolate(track: &Track, pos: f64) -> [f32; 2] {
-    let base = pos.floor();
-    let frac = (pos - base) as f32;
-    let index = base as isize;
-    let points = [-1, 0, 1, 2].map(|offset| track.frame(index + offset));
-    std::array::from_fn(|ch| {
-        let [y0, y1, y2, y3] = points.map(|p| p[ch]);
-        let cubic = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
-        let quadratic = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
-        let linear = -0.5 * y0 + 0.5 * y2;
-        ((cubic * frac + quadratic) * frac + linear) * frac + y1
-    })
 }
 
 #[cfg(test)]

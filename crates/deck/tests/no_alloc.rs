@@ -91,6 +91,10 @@ fn rendering_and_commands_do_not_allocate() {
         Command::CupDown,
         Command::CupUp,
         Command::SetKeylock(false),
+        Command::ScratchStart,
+        Command::ScratchMove(0.5),
+        Command::ScratchMove(-0.2),
+        Command::ScratchEnd,
         Command::Pause,
     ];
     for command in commands.clone() {

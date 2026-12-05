@@ -6,7 +6,7 @@
 |---|---|
 | `crates/formats` | Readers for `collection.nml`, the transient cache, `.tsi` mappings and `.stem.mp4`; own stem format (`.bstem`, Opus) |
 | `crates/decode` | MP3, AAC/M4A, ALAC, FLAC, WAV, AIFF and Ogg Vorbis to stereo f32 |
-| `crates/deck` | Transport (play/pause, seek, booth-player style CUE, CUP) with declick and cubic resampling |
+| `crates/deck` | Transport (play/pause, seek, booth-player style CUE, CUP) with declick and band-limited resampling |
 | `crates/engine` | Audio output via cpal (CoreAudio, WASAPI or ALSA; 256 frames), lock-free commands, triple-buffered state, xrun and load counters |
 | `crates/analysis` | Transients, BPM and beatgrid, key and EBU R128 loudness |
 | `crates/stretch`, `crates/mixer`, `crates/sync` | Keylock (Signalsmith Stretch), mixer (EQ, filters, limiter) and master clock |
