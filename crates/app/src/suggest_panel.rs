@@ -72,7 +72,7 @@ impl SuggestPanel {
             let list = cx
                 .master
                 .and_then(|m| cx.row(m.track_id).map(|t| (m, t)))
-                .map(|(m, t)| {
+                .map_or_default(|(m, t)| {
                     let reference = Reference {
                         track_id: Some(t.id),
                         bpm: self.criteria.tempo.pick(m.bpm, t.bpm),
@@ -81,8 +81,7 @@ impl SuggestPanel {
                         genre: t.genre.clone(),
                     };
                     suggest(&reference, cx.rows, cx.played, &self.criteria)
-                })
-                .unwrap_or_default();
+                });
             self.cached = Some((inputs, list));
         }
         self.cached.as_ref().map_or(&[], |(_, l)| l)

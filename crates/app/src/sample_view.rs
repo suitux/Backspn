@@ -765,10 +765,7 @@ impl SampleView {
     ) {
         let slot_state = state.slots[slot];
         let active = self.set.slots[slot].active_cell as usize;
-        let name = self
-            .cell(slot, active)
-            .map(|c| c.name.clone())
-            .unwrap_or_default();
+        let name = self.cell(slot, active).map_or_default(|c| c.name.clone());
         let fill = self
             .cell(slot, active)
             .map_or(t.control, |c| Self::colour(c, colour));
@@ -1293,7 +1290,7 @@ impl SampleView {
             let c = self.cell(slot, index);
             ScreenCell {
                 number: index + 1,
-                name: c.map(|c| c.name.clone()).unwrap_or_default(),
+                name: c.map_or_default(|c| c.name.clone()),
                 colour: c.map(|c| Self::colour(c, deck_colour)),
                 looped: c.is_some_and(|c| c.play_type == 0),
                 playing: state.slots[slot].cells[index] == CellState::Playing,
