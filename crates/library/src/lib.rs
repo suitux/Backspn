@@ -725,8 +725,7 @@ impl Library {
     pub fn set_key(&mut self, id: i64, key: Option<u8>) -> Result<()> {
         let text = key
             .and_then(backspn_formats::nml::MusicalKey::from_value)
-            .map(backspn_formats::nml::MusicalKey::open_key)
-            .unwrap_or_default();
+            .map_or_default(backspn_formats::nml::MusicalKey::open_key);
         self.conn.execute(
             "UPDATE tracks SET musical_key = ?2, key_text = ?3, dirty = 1 WHERE id = ?1",
             params![id, key, text],

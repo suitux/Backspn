@@ -43,9 +43,8 @@ fn type_name(kind: i32) -> &'static str {
 impl DeckView {
     pub(super) fn cue_panel(&mut self, ui: &mut Ui, state: &DeckState) {
         let mut events = Vec::new();
-        let (entries, selected): (Vec<(usize, String)>, Option<CuePoint>) = self
-            .cues()
-            .map(|list| {
+        let (entries, selected): (Vec<(usize, String)>, Option<CuePoint>) =
+            self.cues().map_or_default(|list| {
                 let entries = list
                     .cues()
                     .enumerate()
@@ -53,8 +52,7 @@ impl DeckView {
                     .map(|(i, c)| (i, list_entry(i, &c.name)))
                     .collect();
                 (entries, list.selected_cue().cloned())
-            })
-            .unwrap_or_default();
+            });
         let selected_index = self.cues().and_then(CueList::selected);
         self.cue_info_row(
             ui,
@@ -91,12 +89,10 @@ impl DeckView {
                         }
                     }
                 });
-            let mut name = self.cue_name.clone().unwrap_or_else(|| {
-                selected
-                    .as_ref()
-                    .map(|c| c.name.clone())
-                    .unwrap_or_default()
-            });
+            let mut name = self
+                .cue_name
+                .clone()
+                .unwrap_or_else(|| selected.as_ref().map_or_default(|c| c.name.clone()));
             let edit = ui.add_enabled(
                 selected.is_some(),
                 TextEdit::singleline(&mut name).desired_width(110.0),

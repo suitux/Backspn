@@ -142,12 +142,10 @@ impl Builder {
             }
             let ext = path
                 .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
+                .map_or_default(|e| e.to_string_lossy().to_lowercase());
             let stem = path
                 .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|s| s.to_string_lossy().into_owned());
             let entries = match ext.as_str() {
                 "vdjfolder" | "xml" => read_text(&path)
                     .ok()
@@ -196,8 +194,7 @@ fn fill_missing(track: &mut ExternalTrack, entry: ExternalTrack) {
 
 fn file_name(path: &Path) -> String {
     path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|n| n.to_string_lossy().into_owned())
 }
 
 fn song_track(song: &Element, base: &Path) -> Option<ExternalTrack> {
@@ -256,8 +253,8 @@ fn song_track(song: &Element, base: &Path) -> Option<ExternalTrack> {
             .and_then(|p| p.trim().parse::<i64>().ok())
             .unwrap_or(0)
             .max(0),
-        import_date: infos.attr("FirstSeen").map(date).unwrap_or_default(),
-        last_played: infos.attr("LastPlay").map(date).unwrap_or_default(),
+        import_date: infos.attr("FirstSeen").map_or_default(date),
+        last_played: infos.attr("LastPlay").map_or_default(date),
         bitrate: infos
             .attr("Bitrate")
             .and_then(|b| b.trim().parse::<i64>().ok())
@@ -350,7 +347,7 @@ fn m3u(text: &str, dir: &Path) -> Vec<ExternalTrack> {
         if let Some(tags) = line.strip_prefix("#EXTVDJ:") {
             extra = Some(tags);
         } else if !line.is_empty() && !line.starts_with('#') {
-            let tag = |name: &str| extra.map(|e| m3u_tag(e, name)).unwrap_or_default();
+            let tag = |name: &str| extra.map_or_default(|e| m3u_tag(e, name));
             out.push(ExternalTrack {
                 path: resolve(line, dir),
                 artist: tag("artist"),
@@ -372,14 +369,13 @@ fn m3u_tag(line: &str, name: &str) -> String {
     line.find(&open)
         .map(|at| &line[at + open.len()..])
         .and_then(|rest| rest.find(&close).map(|end| &rest[..end]))
-        .map(|v| {
+        .map_or_default(|v| {
             v.replace("&lt;", "<")
                 .replace("&gt;", ">")
                 .replace("&quot;", "\"")
                 .replace("&apos;", "'")
                 .replace("&amp;", "&")
         })
-        .unwrap_or_default()
 }
 
 fn resolve(path: &str, base: &Path) -> String {
@@ -422,8 +418,7 @@ fn date(text: &str) -> String {
         .parse::<u64>()
         .ok()
         .filter(|&s| s > 0)
-        .map(|s| LocalTime::from_unix(s).date_text())
-        .unwrap_or_default()
+        .map_or_default(|s| LocalTime::from_unix(s).date_text())
 }
 
 fn leading_number(text: &str) -> Option<i64> {

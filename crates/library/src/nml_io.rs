@@ -35,8 +35,7 @@ pub fn import(conn: &mut Connection, nml: &Nml) -> Result<ImportReport> {
     let mut ids_by_key = HashMap::new();
     let elements = root
         .child("COLLECTION")
-        .map(|c| c.children_named("ENTRY").collect::<Vec<_>>())
-        .unwrap_or_default();
+        .map_or_default(|c| c.children_named("ENTRY").collect::<Vec<_>>());
     for (entry, element) in nml.entries.iter().zip(elements) {
         let mut path = paths::local_path(&entry.location)
             .to_string_lossy()
@@ -61,8 +60,7 @@ pub fn import(conn: &mut Connection, nml: &Nml) -> Result<ImportReport> {
     }
     let set_elements: Vec<&Element> = root
         .child("SETS")
-        .map(|c| c.children_named("SET").collect())
-        .unwrap_or_default();
+        .map_or_default(|c| c.children_named("SET").collect());
     crate::sample_deck::import(&tx, &nml.sets, &set_elements, &ids_by_key)?;
     tx.commit()?;
     Ok(report)
@@ -133,8 +131,7 @@ pub fn merge(conn: &mut Connection, nml: &Nml, parent: Option<i64>) -> Result<Im
         .document
         .root
         .child("COLLECTION")
-        .map(|c| c.children_named("ENTRY").collect::<Vec<_>>())
-        .unwrap_or_default();
+        .map_or_default(|c| c.children_named("ENTRY").collect::<Vec<_>>());
     for (entry, element) in nml.entries.iter().zip(elements) {
         let path = paths::local_path(&entry.location)
             .to_string_lossy()
@@ -227,8 +224,7 @@ pub fn import_history(conn: &mut Connection, nml: &Nml, name: &str) -> Result<(i
         .document
         .root
         .child("COLLECTION")
-        .map(|c| c.children_named("ENTRY").collect::<Vec<_>>())
-        .unwrap_or_default();
+        .map_or_default(|c| c.children_named("ENTRY").collect::<Vec<_>>());
     let mut ids_by_key = HashMap::new();
     for (entry, element) in nml.entries.iter().zip(elements) {
         if entry.location.volume.is_empty() {
@@ -357,15 +353,14 @@ pub fn sorting(conn: &Connection, path: &str) -> Result<Vec<(u32, bool)>> {
     Ok(indexing
         .children_named("SORTING_INFO")
         .find(|i| i.attr("PATH") == Some(path))
-        .map(|i| {
+        .map_or_default(|i| {
             i.children_named("CRITERIA")
                 .filter_map(|c| {
                     let attribute = c.attr("ATTRIBUTE")?.parse().ok()?;
                     Some((attribute, c.attr("DIRECTION") == Some("1")))
                 })
                 .collect()
-        })
-        .unwrap_or_default())
+        }))
 }
 
 pub fn set_sorting(conn: &Connection, path: &str, sorting: &[(u32, bool)]) -> Result<()> {
