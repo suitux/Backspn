@@ -1027,13 +1027,10 @@ fn open_device(config: &Config, rate: Option<u32>) -> Result<Opened, Error> {
     if default.sample_format() != SampleFormat::F32 {
         return Err(Error::UnsupportedFormat(default.sample_format()));
     }
-    let offered: Vec<_> = device
-        .supported_output_configs()
-        .map(|c| {
-            c.filter(|c| c.sample_format() == SampleFormat::F32)
-                .collect()
-        })
-        .unwrap_or_default();
+    let offered: Vec<_> = device.supported_output_configs().map_or_default(|c| {
+        c.filter(|c| c.sample_format() == SampleFormat::F32)
+            .collect()
+    });
     // An aggregate device's default format can describe only its first
     // subdevice, while the offered configurations count every channel.
     let channels = output_channels(
@@ -1298,12 +1295,11 @@ pub fn device_present(wanted: Option<&str>, available: &[String]) -> bool {
 pub fn output_devices() -> Vec<String> {
     cpal::default_host()
         .output_devices()
-        .map(|devices| {
+        .map_or_default(|devices| {
             devices
                 .filter_map(|d| d.description().ok().map(|desc| desc.name().to_owned()))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -587,8 +587,7 @@ impl Browser {
             Some(n) => self
                 .lib
                 .as_ref()
-                .map(|lib| lib.node_tracks(n.id).unwrap_or_default())
-                .unwrap_or_default(),
+                .map_or_default(|lib| lib.node_tracks(n.id).unwrap_or_default()),
         }
     }
 

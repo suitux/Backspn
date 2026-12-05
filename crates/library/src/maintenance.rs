@@ -101,18 +101,16 @@ impl Library {
         }
         self.conn
             .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
-        let mut backups: Vec<PathBuf> = std::fs::read_dir(dir)
-            .map(|e| {
-                e.filter_map(std::result::Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.file_name()
-                            .is_some_and(|n| n.to_string_lossy().starts_with("library_"))
-                            && p.extension().is_some_and(|e| e == "sqlite")
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut backups: Vec<PathBuf> = std::fs::read_dir(dir).map_or_default(|e| {
+            e.filter_map(std::result::Result::ok)
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("library_"))
+                        && p.extension().is_some_and(|e| e == "sqlite")
+                })
+                .collect()
+        });
         backups.sort();
         backups.reverse();
         if let Some(previous) = backups.iter().find(|p| **p != path)

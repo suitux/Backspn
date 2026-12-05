@@ -138,15 +138,14 @@ pub fn parse(text: &str) -> Result<Library, Error> {
     let by_id = tree.is_some_and(keyed_by_id);
     let mut tracks = Vec::new();
     for e in child(&root, "COLLECTION")
-        .map(|c| c.children.as_slice())
-        .unwrap_or_default()
+        .map_or_default(|c| c.children.as_slice())
         .iter()
         .filter(|e| named(e, "TRACK"))
     {
         let ordinal = tracks.len() as i64 + 1;
         tracks.push(track(e, by_id, ordinal));
     }
-    let playlists = tree.map(|t| nodes(&t.children)).unwrap_or_default();
+    let playlists = tree.map_or_default(|t| nodes(&t.children));
     Ok(Library { tracks, playlists })
 }
 
@@ -218,7 +217,7 @@ fn track(e: &Element, by_id: bool, ordinal: i64) -> Track {
         comments: text(e, "Comments"),
         play_count: unsigned(e, "PlayCount"),
         stars: u8::try_from((unsigned(e, "Rating") / 51).min(5)).unwrap_or(0),
-        location: e.attr("Location").map(location).unwrap_or_default(),
+        location: e.attr("Location").map_or_default(location),
         remixer: text(e, "Remixer"),
         tonality: text(e, "Tonality"),
         label: text(e, "Label"),
@@ -251,8 +250,7 @@ pub fn location(url: &str) -> String {
     decoded
         .to_ascii_lowercase()
         .find(PREFIX)
-        .map(|at| decoded[at + PREFIX.len()..].replace('\\', "/"))
-        .unwrap_or_default()
+        .map_or_default(|at| decoded[at + PREFIX.len()..].replace('\\', "/"))
 }
 
 fn tempos(e: &Element) -> Vec<Tempo> {
