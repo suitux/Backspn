@@ -1,0 +1,40 @@
+# Builds the stem separation model (the network of the published htdemucs
+# export, without its spectral parts) with scripts/export_stem_model.py,
+# checks it against MODEL_SHA256 in crates/separate/src/model.rs and attaches
+# it to the release the app downloads it from (MODEL_URL). Run it by hand
+# once per new model file.
+name: Stem model
+
+on:
+  workflow_dispatch:
+
+jobs:
+  stem-model:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - name: Export
+        run: |
+          uv run --no-project --python 3.12 --with onnx==1.23.2 --with protobuf==7.36.2 \
+            --with onnxruntime==1.24.4 --with numpy==2.5.5 \
+            python scripts/export_stem_model.py "$RUNNER_TEMP/stem-model"
+      - name: Check it matches the app
+        run: |
+          expected=$(sed -n 's/^pub const MODEL_SHA256: &str = "\(.*\)";/\1/p' crates/separate/src/model.rs)
+          actual=$(shasum -a 256 "$RUNNER_TEMP/stem-model/htdemucs_core.onnx" | cut -d' ' -f1)
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::htdemucs_core.onnx hashes to $actual, the app expects $expected"
+            exit 1
+          fi
+      - name: Attach to the release named in MODEL_URL
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(sed -n 's|.*/releases/download/\([^/]*\)/htdemucs_core.onnx.*|\1|p' crates/separate/src/model.rs)
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --title "Stem separation model" \
+              --notes "htdemucs (MIT) without its spectral parts, built by scripts/export_stem_model.py."
+          gh release upload "$tag" "$RUNNER_TEMP/stem-model/htdemucs_core.onnx" --clobber

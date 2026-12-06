@@ -711,6 +711,7 @@ dependencies = [
  "backspn-decode",
  "objc2-foundation 0.3.2",
  "ort",
+ "realfft",
  "sha2",
  "thiserror 2.0.21",
  "ureq",

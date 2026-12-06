@@ -1,6 +1,7 @@
 mod chunks;
 mod model;
 mod runtime;
+mod spectral;
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -16,6 +17,7 @@ use ort::value::Tensor;
 pub use chunks::{OVERLAP, OverlapAdd, SEGMENT, segments, weight};
 pub use model::{MODEL_FILE, MODEL_SHA256, MODEL_SIZE, MODEL_URL, download, verify};
 pub use runtime::{MIN_MACOS, supported};
+use spectral::{BINS, FRAMES, Spectral};
 
 pub const STEMS: usize = 4;
 pub const MODEL_RATE: u32 = 44_100;
@@ -52,6 +54,30 @@ fn environment() -> Result<Environment, Error> {
 #[derive(Debug)]
 pub struct Separator {
     session: Session,
+    spectral: Spectral,
+}
+
+/// Threads for the spectra around the model: half the cores, at least one.
+fn spectral_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
+}
+
+/// The model's output for one planar window (`[stem][channel][SEGMENT]`):
+/// its time branch plus the sound of the spectra it returns.
+fn run_model(
+    session: &mut Session,
+    spectral: &Spectral,
+    planar: Vec<f32>,
+) -> Result<Vec<f32>, Error> {
+    let spec = spectral.spectrum(&planar);
+    let mix = Tensor::from_array(([1usize, 2, SEGMENT], planar))?;
+    let spec = Tensor::from_array(([1usize, 4, BINS, FRAMES], spec))?;
+    let outputs = session.run(ort::inputs!["mix" => mix, "spec" => spec])?;
+    let (_, spectra) = outputs["spec_stems"].try_extract_tensor::<f32>()?;
+    let (_, wave) = outputs["wave_stems"].try_extract_tensor::<f32>()?;
+    let mut stems = wave.to_vec();
+    spectral.add_inverse(spectra, &mut stems);
+    Ok(stems)
 }
 
 impl Separator {
@@ -61,7 +87,10 @@ impl Separator {
             .with_auto_device(AutoDevicePolicy::PreferCPU)
             .map_err(ort::Error::from)?
             .commit_from_file(path)?;
-        Ok(Self { session })
+        Ok(Self {
+            session,
+            spectral: Spectral::new(spectral_threads()),
+        })
     }
 
     pub fn separate(
@@ -83,9 +112,7 @@ impl Separator {
                 planar[i] = mix[(seg.start + i) * 2];
                 planar[SEGMENT + i] = mix[(seg.start + i) * 2 + 1];
             }
-            let input = Tensor::from_array(([1usize, 2, SEGMENT], planar.clone()))?;
-            let outputs = self.session.run(ort::inputs!["mix" => input])?;
-            let (_, stems) = outputs["stems"].try_extract_tensor::<f32>()?;
+            let stems = run_model(&mut self.session, &self.spectral, planar.clone())?;
             sum.add(seg, |t, c, i| stems[(t * 2 + c) * SEGMENT + i]);
             progress((n + 1) as f32 / parts.len() as f32);
         }

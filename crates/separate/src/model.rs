@@ -7,11 +7,14 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 
+/// The network of htdemucs (MIT), without its spectral parts
+/// (`crate::spectral` does those), built from the published ONNX export by
+/// `scripts/export_stem_model.py`, which rebuilds this exact file.
 pub const MODEL_URL: &str =
-    "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs_fp16weights.onnx";
-pub const MODEL_FILE: &str = "htdemucs_fp16weights.onnx";
-pub const MODEL_SHA256: &str = "d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a";
-pub const MODEL_SIZE: u64 = 165_612_636;
+    "https://github.com/suitux/Backspn/releases/download/stem-model-1/htdemucs_core.onnx";
+pub const MODEL_FILE: &str = "htdemucs_core.onnx";
+pub const MODEL_SHA256: &str = "38bd6792fa6973477285c9991ac04685a410c3f93c684905969362231b8e1440";
+pub const MODEL_SIZE: u64 = 85_319_898;
 
 fn sha256(mut reader: impl Read) -> std::io::Result<String> {
     let mut hash = Sha256::new();
