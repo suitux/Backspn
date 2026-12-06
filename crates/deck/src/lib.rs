@@ -2,6 +2,7 @@ pub mod freeze;
 mod grid;
 mod keylock;
 mod loop_move;
+mod seam;
 
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ pub use keylock::KeylockRange;
 pub use loop_move::LoopEdge;
 
 use freeze::{Freeze, PadChange, SLICES, round_beat};
+use seam::{Seam, blend};
 
 pub const DECLICK_S: f64 = 0.004;
 pub const HOTCUES: usize = 8;
@@ -247,6 +249,10 @@ pub struct Deck {
     looping: Option<Loop>,
     gain: f32,
     gain_step: f32,
+    /// The fade where the playhead goes round a loop.
+    seam: Seam,
+    /// The same for each layer's keylock input, read ahead of the playhead.
+    read_seams: Vec<Seam>,
     pending: Option<Pending>,
     scratch: Option<f64>,
     scratch_speed: f64,
@@ -311,6 +317,8 @@ impl Deck {
             looping: None,
             gain: 0.0,
             gain_step: 1.0 / ramp_frames,
+            seam: Seam::new(1.0 / ramp_frames),
+            read_seams: vec![Seam::new(1.0 / ramp_frames); layers],
             pending: None,
             scratch: None,
             scratch_speed: 0.0,
@@ -594,6 +602,12 @@ impl Deck {
         self.target_transport() != Transport::Stopped
     }
 
+    /// Whether the deck makes a sound now (playing, fading, scratching):
+    /// cutting it would click.
+    pub fn audible(&self) -> bool {
+        self.track.is_some() && self.gain > 0.0
+    }
+
     pub fn set_tempo(&mut self, tempo: f64) {
         if tempo.is_finite() {
             self.tempo = tempo.clamp(MIN_TEMPO, MAX_TEMPO);
@@ -771,10 +785,17 @@ impl Deck {
         let looping = self.looping.unwrap_or_default();
         let step = if self.reverse { -step } else { step };
         for i in segment {
+            let seam = self.seam.next();
             for (o, track) in out.iter_mut().zip(layers) {
-                o[i] = interpolate(track, self.position);
+                let new = interpolate(track, self.position);
+                o[i] = match seam {
+                    Some((share, ahead)) => {
+                        blend(new, interpolate(track, self.position + ahead), share)
+                    }
+                    None => new,
+                };
             }
-            self.position = looping.wrap(self.position, self.position + step);
+            self.position = self.seam.advance(looping, self.position, step);
         }
     }
 
@@ -795,15 +816,12 @@ impl Deck {
         self.carry = wanted - n_in as f64;
         let step = self.rate_ratio();
         let looping = self.looping.unwrap_or_default();
-        let start = looping.wrap(self.position, self.read);
+        let start = self.read;
         for (l, track) in layers.iter().enumerate() {
-            let mut read = start;
+            let read = self.read_seams[l].enter(looping, self.position, start);
             let (input, _) = self.stretch_in[l].as_chunks_mut::<2>();
-            for frame in &mut input[..n_in] {
-                *frame = interpolate(track, read);
-                read = looping.wrap(read, read + step);
-            }
-            self.read = read;
+            let sample = |at| interpolate(track, at);
+            self.read = self.read_seams[l].read(sample, looping, read, step, &mut input[..n_in]);
             let out_flat = out[l][segment.clone()].as_flattened_mut();
             self.stretchers[l].process(&self.stretch_in[l][..2 * n_in], out_flat);
         }
@@ -845,6 +863,9 @@ impl Deck {
         self.read = pos;
         self.carry = 0.0;
         self.position = target;
+        for seam in &mut self.read_seams {
+            seam.stop();
+        }
     }
 
     fn apply_pending(&mut self) {
@@ -867,6 +888,9 @@ impl Deck {
             None => self.position,
         };
         self.position = target;
+        if pending.jump_to.is_some() {
+            self.seam.stop();
+        }
         if self.keylock && (pending.jump_to.is_some() || pending.keylock.is_some()) {
             self.prime_keylock(target);
         }
@@ -1006,6 +1030,10 @@ impl Deck {
         self.grid = None;
         self.hotcues = [None; HOTCUES];
         self.looping = None;
+        self.seam.stop();
+        for seam in &mut self.read_seams {
+            seam.stop();
+        }
         for stretcher in &mut self.stretchers {
             stretcher.reset();
         }

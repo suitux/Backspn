@@ -281,7 +281,7 @@ impl Insights {
         let Ok(answer) = sending.answer.try_recv() else {
             return;
         };
-        let sent = self.sending.take().map(|s| s.sent).unwrap_or_default();
+        let sent = self.sending.take().map_or_default(|s| s.sent);
         match answer {
             Ok(()) => {
                 self.store.pending.subtract(&sent);
