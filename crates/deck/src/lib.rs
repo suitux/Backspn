@@ -1,6 +1,8 @@
+mod bridge;
 pub mod freeze;
 mod grid;
 mod keylock;
+mod keylock_exit;
 mod loop_move;
 mod seam;
 
@@ -13,6 +15,7 @@ pub use grid::{Grid, wrap_phase};
 pub use keylock::KeylockRange;
 pub use loop_move::LoopEdge;
 
+use bridge::Bridge;
 use freeze::{Freeze, PadChange, SLICES, round_beat};
 use seam::{Seam, blend};
 
@@ -253,6 +256,14 @@ pub struct Deck {
     seam: Seam,
     /// The same for each layer's keylock input, read ahead of the playhead.
     read_seams: Vec<Seam>,
+    /// The straight playhead heard while the keylock starts afresh.
+    bridge: Bridge,
+    /// The keylock's sound fading out as the deck leaves it, per layer.
+    exit_fade: Vec<Box<[[f32; 2]]>>,
+    /// Frames of `exit_fade` still to mix in.
+    exit_left: usize,
+    /// The keylock is being left: the next block renders the exit fade.
+    exit_due: bool,
     pending: Option<Pending>,
     scratch: Option<f64>,
     scratch_speed: f64,
@@ -319,6 +330,12 @@ impl Deck {
             gain_step: 1.0 / ramp_frames,
             seam: Seam::new(1.0 / ramp_frames),
             read_seams: vec![Seam::new(1.0 / ramp_frames); layers],
+            bridge: Bridge::default(),
+            exit_fade: (0..layers)
+                .map(|_| vec![[0.0; 2]; ramp_frames.ceil() as usize].into_boxed_slice())
+                .collect(),
+            exit_left: 0,
+            exit_due: false,
             pending: None,
             scratch: None,
             scratch_speed: 0.0,
@@ -402,7 +419,13 @@ impl Deck {
                 }
             }
             Command::SlipJump(held) => self.slip_jump = held && self.slip && self.is_playing(),
-            Command::Reverse(on) => self.reverse = on && self.is_playing(),
+            Command::Reverse(on) => {
+                let reverse = on && self.is_playing();
+                if reverse && !self.reverse {
+                    self.leave_keylock();
+                }
+                self.reverse = reverse;
+            }
             Command::SetFreeze { .. } | Command::FreezeSlice { .. } | Command::SetSliceSize(_) => {
                 self.freeze_command(&command);
             }
@@ -644,9 +667,11 @@ impl Deck {
         {
             *shadow = (*shadow + step).min(frames as f64);
         }
+        self.render_exit_fade(layers);
         if let Some(target) = self.scratch {
             self.stretching = false;
             self.render_scratch(layers, target, out, n);
+            self.mix_exit_fade(out, 0..n);
             return;
         }
         let mut done = 0;
@@ -690,7 +715,7 @@ impl Deck {
                 self.stretching = false;
                 self.render_direct(layers, out, segment.clone());
             }
-            for i in segment {
+            for i in segment.clone() {
                 self.gain = if fading_out {
                     (self.gain - self.gain_step).max(0.0)
                 } else {
@@ -701,6 +726,7 @@ impl Deck {
                     o[i][1] *= self.gain;
                 }
             }
+            self.mix_exit_fade(out, segment);
             done += len;
             if self.gain == 0.0 {
                 self.apply_pending();
@@ -825,8 +851,11 @@ impl Deck {
             let out_flat = out[l][segment.clone()].as_flattened_mut();
             self.stretchers[l].process(&self.stretch_in[l][..2 * n_in], out_flat);
         }
-        let advanced = self.position + len as f64 * self.tempo * step + nudge;
-        self.position = looping.wrap(self.position, advanced);
+        let advance = len as f64 * self.tempo * step + nudge;
+        if self.bridge.active() {
+            self.bridge_keylock(layers, out, segment, advance);
+        }
+        self.position = looping.wrap(self.position, self.position + advance);
     }
 
     fn keylock_transpose(&self, frames: usize) -> Option<f32> {
@@ -848,10 +877,13 @@ impl Deck {
         let processing = target + self.stretchers[0].output_latency() as f64 * self.tempo * step;
         let frames = self.stretchers[0].input_latency();
         let mut pos = processing;
+        // Primed while it runs, the stretcher would play on from the old
+        // place for its output latency and bring the new place in with a
+        // click: it starts afresh, and the playhead plays straight until the
+        // stretched sound is there (`bridge_keylock`).
+        self.bridge.start(self.stretchers[0].output_latency());
         for (l, track) in material.layers().iter().enumerate() {
-            if !self.stretching {
-                self.stretchers[l].reset();
-            }
+            self.stretchers[l].reset();
             let (buf, _) = self.prime_buf[l].as_chunks_mut::<2>();
             pos = processing;
             for frame in &mut buf[..frames] {
@@ -1031,6 +1063,9 @@ impl Deck {
         self.hotcues = [None; HOTCUES];
         self.looping = None;
         self.seam.stop();
+        self.bridge.stop();
+        self.exit_left = 0;
+        self.exit_due = false;
         for seam in &mut self.read_seams {
             seam.stop();
         }
@@ -1245,6 +1280,7 @@ impl Deck {
         match *command {
             Command::ScratchStart => {
                 self.apply_pending();
+                self.leave_keylock();
                 self.scratch = Some(self.position);
                 self.scratch_speed = 0.0;
             }

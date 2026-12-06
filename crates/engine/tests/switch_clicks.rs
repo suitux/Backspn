@@ -327,8 +327,9 @@ fn lead(m: &Media) -> Vec<Command> {
     ]
 }
 
-fn synced(m: &Media) -> Vec<Command> {
+fn synced(m: &Media, keylock: bool) -> Vec<Command> {
     let mut c = lead(m);
+    c.push(d0(DeckCommand::SetKeylock(keylock)));
     c.push(Command::Sync(SyncCommand::SetSync(0, true)));
     c
 }
@@ -338,18 +339,167 @@ fn sync_does_not_click() {
     let m = Arc::new(Media::new());
     let mut cases = Vec::new();
     for sound in TRACKS {
-        cases.push(case("sync on", &m, sound, |m| {
+        for keylock in [false, true] {
+            let k = if keylock { " keylock" } else { "" };
+            cases.push(case(&format!("sync on{k}"), &m, sound, move |m| {
+                let mut c = lead(m);
+                c.push(d0(DeckCommand::SetKeylock(keylock)));
+                (
+                    c,
+                    vec![step([Command::Sync(SyncCommand::SetSync(0, true))], 500.0)],
+                )
+            }));
+            cases.push(case(
+                &format!("synced: lead jumps 1/2 beat{k}"),
+                &m,
+                sound,
+                move |m| {
+                    let lead_jump = deck(
+                        1,
+                        DeckCommand::BeatJump {
+                            beats: 0.5,
+                            stay_in_loop: false,
+                        },
+                    );
+                    (synced(m, keylock), vec![step([lead_jump], 500.0)])
+                },
+            ));
+            cases.push(case(
+                &format!("synced: nudged, pulled back{k}"),
+                &m,
+                sound,
+                move |m| {
+                    (
+                        synced(m, keylock),
+                        vec![step([d0(DeckCommand::Nudge(0.004))], 600.0)],
+                    )
+                },
+            ));
+        }
+    }
+    check(&cases);
+}
+
+/// `c` on a deck playing at +3 % with keylock on.
+fn locked(c: Case) -> Case {
+    let script = c.script;
+    Case {
+        script: Box::new(move || {
+            let mut s = script();
+            s.setup.extend([
+                d0(DeckCommand::SetTempo(1.03)),
+                d0(DeckCommand::SetKeylock(true)),
+            ]);
+            s
+        }),
+        ..c
+    }
+}
+
+#[test]
+fn keylock_on_off_does_not_click() {
+    let m = Arc::new(Media::new());
+    let mut cases = Vec::new();
+    for sound in TRACKS {
+        cases.push(case("keylock on, off", &m, sound, |_| {
             (
-                lead(m),
-                vec![step([Command::Sync(SyncCommand::SetSync(0, true))], 500.0)],
+                vec![d0(DeckCommand::SetTempo(1.03))],
+                vec![
+                    step([d0(DeckCommand::SetKeylock(true))], 150.0),
+                    step([d0(DeckCommand::SetKeylock(false))], 150.0),
+                ],
             )
         }));
-        cases.push(case("synced: nudged, pulled back", &m, sound, |m| {
+    }
+    check(&cases);
+}
+
+/// The transport, jumps and loops on a keylocked deck.
+#[test]
+fn keylocked_switches_do_not_click() {
+    let m = Arc::new(Media::new());
+    let mut cases = Vec::new();
+    for sound in TRACKS {
+        let mut add = |name: &str, script: fn(&Media) -> (Vec<Command>, Vec<Step>)| {
+            cases.push(locked(case(name, &m, sound, script)));
+        };
+        add("keylock pause, play", |_| {
             (
-                synced(m),
-                vec![step([d0(DeckCommand::Nudge(0.004))], 600.0)],
+                vec![],
+                vec![
+                    step([d0(DeckCommand::Pause)], 60.0),
+                    step([d0(DeckCommand::Play)], 150.0),
+                ],
             )
-        }));
+        });
+        add("keylock cue preview held, released", |_| {
+            (
+                vec![],
+                vec![
+                    step([d0(DeckCommand::Pause)], 40.0),
+                    step([d0(DeckCommand::CueDown)], 150.0),
+                    step([d0(DeckCommand::CueUp)], 40.0),
+                    step([d0(DeckCommand::Play)], 150.0),
+                ],
+            )
+        });
+        add("keylock beat jump", |_| {
+            (vec![], vec![step([jump(4.0)], 150.0)])
+        });
+        add("keylock hot cue", |_| {
+            (
+                vec![d0(DeckCommand::SetHotcues(hotcues()))],
+                vec![step([d0(DeckCommand::Hotcue(0))], 150.0)],
+            )
+        });
+        add("keylock key adjust", |_| {
+            (
+                vec![],
+                vec![step([d0(DeckCommand::SetKeyAdjust(1.0))], 150.0)],
+            )
+        });
+        add("keylock loop 1 beat", |_| {
+            (
+                vec![],
+                vec![step([d0(DeckCommand::AutoLoop { beats: 1.0 })], 700.0)],
+            )
+        });
+        add("keylock loop roll 1/4, slip back", |_| {
+            (
+                vec![],
+                vec![
+                    step(
+                        [
+                            d0(DeckCommand::SetSlip(true)),
+                            d0(DeckCommand::AutoLoop { beats: 0.25 }),
+                        ],
+                        300.0,
+                    ),
+                    step(
+                        [d0(DeckCommand::LoopToggle), d0(DeckCommand::SetSlip(false))],
+                        150.0,
+                    ),
+                ],
+            )
+        });
+        add("keylock scratch touch, release", |_| {
+            (
+                vec![],
+                vec![
+                    step([d0(DeckCommand::ScratchStart)], 60.0),
+                    step([d0(DeckCommand::ScratchEnd)], 150.0),
+                ],
+            )
+        });
+        add("keylock reverse on, off", |_| {
+            (
+                vec![],
+                vec![
+                    step([d0(DeckCommand::Reverse(true))], 120.0),
+                    step([d0(DeckCommand::Reverse(false))], 150.0),
+                ],
+            )
+        });
     }
     check(&cases);
 }
