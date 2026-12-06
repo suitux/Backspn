@@ -111,9 +111,9 @@ impl Browser {
                     ui.label(RichText::new(tr("The track is in no playlist.")).weak());
                 }
                 for id in &lists {
-                    let path = crate::favorites::node_path(&self.nodes, *id)
-                        .map(|p| p.trim_start_matches("$PLAYLIST/t").replace("/t", " / "))
-                        .unwrap_or_default();
+                    let path = crate::favorites::node_path(&self.nodes, *id).map_or_default(|p| {
+                        p.trim_start_matches("$PLAYLIST/t").replace("/t", " / ")
+                    });
                     if ui.selectable_label(false, path).clicked() {
                         chosen = Some(*id);
                     }

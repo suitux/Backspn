@@ -269,8 +269,7 @@ impl Controller for S4Mk3 {
             Some(Ok(s)) if s.connected() => vec!["Screens: showing the decks.".into()],
             Some(Ok(s)) => s
                 .problem()
-                .map(|p| vec![format!("Screens: {p}.")])
-                .unwrap_or_default(),
+                .map_or_default(|p| vec![format!("Screens: {p}.")]),
             Some(Err(e)) => vec![format!("Screens: {e}.")],
         };
         device.into_iter().chain(screens).collect()

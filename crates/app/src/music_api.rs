@@ -47,7 +47,7 @@ fn read_library() -> Result<MusicLibrary, String> {
 
 unsafe fn string(object: &AnyObject, getter: objc2::runtime::Sel) -> String {
     let value: Option<Retained<NSString>> = unsafe { msg_send![object, performSelector: getter] };
-    value.map(|s| s.to_string()).unwrap_or_default()
+    value.map_or_default(|s| s.to_string())
 }
 
 unsafe fn int_id(object: &AnyObject) -> i64 {
@@ -56,11 +56,10 @@ unsafe fn int_id(object: &AnyObject) -> i64 {
 }
 
 fn day(date: Option<Retained<NSDate>>) -> String {
-    date.map(|d| {
+    date.map_or_default(|d| {
         let secs = d.timeIntervalSince1970().max(0.0) as u64;
         backspn_library::clock::LocalTime::from_unix(secs).date_text()
     })
-    .unwrap_or_default()
 }
 
 unsafe fn track(item: &AnyObject) -> Option<MusicTrack> {
@@ -88,12 +87,8 @@ unsafe fn track(item: &AnyObject) -> Option<MusicTrack> {
         Some(MusicTrack {
             id: int_id(item),
             title: string(item, objc2::sel!(title)),
-            artist: artist
-                .map(|a| string(&a, objc2::sel!(name)))
-                .unwrap_or_default(),
-            album: album
-                .map(|a| string(&a, objc2::sel!(title)))
-                .unwrap_or_default(),
+            artist: artist.map_or_default(|a| string(&a, objc2::sel!(name))),
+            album: album.map_or_default(|a| string(&a, objc2::sel!(title))),
             genre: string(item, objc2::sel!(genre)),
             comments: string(item, objc2::sel!(comments)),
             size_kib: file_size / 1024,
@@ -106,8 +101,7 @@ unsafe fn track(item: &AnyObject) -> Option<MusicTrack> {
             last_played: day(msg_send![item, lastPlayedDate]),
             path: location
                 .and_then(|u| u.path())
-                .map(|p| p.to_string())
-                .unwrap_or_default(),
+                .map_or_default(|p| p.to_string()),
         })
     }
 }
