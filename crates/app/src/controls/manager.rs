@@ -240,8 +240,7 @@ impl Controls {
                     .devices
                     .iter()
                     .find(|d| d.name() == name)
-                    .map(|d| d.default_mappings())
-                    .unwrap_or_default();
+                    .map_or_default(|d| d.default_mappings());
                 for (i, m) in self.set.mappings.iter().enumerate() {
                     if matches!(m.input, Input::Hid(_)) {
                         rows.push((Row::In(i), in_cells(m), is_factory(m, &defaults)));
@@ -341,12 +340,7 @@ impl Controls {
         ui.heading(tr("Device Setup"));
         let title = match self.manager.selected {
             Some(Selected::Native(name)) => name.to_owned(),
-            Some(Selected::Device(i)) => self
-                .set
-                .devices
-                .get(i)
-                .map(Device::title)
-                .unwrap_or_default(),
+            Some(Selected::Device(i)) => self.set.devices.get(i).map_or_default(Device::title),
             None => "—".to_owned(),
         };
         let mut select = None;

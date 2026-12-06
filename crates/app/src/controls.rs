@@ -280,11 +280,7 @@ impl Controls {
             let Some(modes) = modes.filter(|_| self.ports.iter().any(|p| p.name == port)) else {
                 continue;
             };
-            let modifiers = self
-                .sources
-                .get(port)
-                .map(|s| s.modifiers)
-                .unwrap_or_default();
+            let modifiers = self.sources.get(port).map_or_default(|s| s.modifiers);
             for side in 0..modes.channels.len() {
                 let Some(panel) = modes.panel(side, &modifiers, &self.set.mappings, port) else {
                     continue;

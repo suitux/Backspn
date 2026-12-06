@@ -181,8 +181,7 @@ fn parse_device(body: &[u8]) -> Result<Device, Error> {
         let command = m.u32()?;
         let cmad = chunks(m.rest())
             .find(|c| c.tag == *b"CMAD")
-            .map(|c| c.body)
-            .unwrap_or_default();
+            .map_or_default(|c| c.body);
         let mut c = Reader::new(cmad);
         let mut words = Vec::new();
         while words.len() < 12 {

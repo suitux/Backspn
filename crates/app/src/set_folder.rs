@@ -219,8 +219,7 @@ fn unique_name(folder: &Path, source: &Path) -> String {
         .map_or_else(|| "sample".to_owned(), |f| f.to_string_lossy().into_owned());
     let ext = source
         .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
+        .map_or_default(|e| format!(".{}", e.to_string_lossy()));
     (2..10_000)
         .map(|n| format!("{stem} {n}{ext}"))
         .find(|f| !folder.join(f).exists())
