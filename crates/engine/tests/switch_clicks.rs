@@ -488,7 +488,11 @@ fn mixer_switches_do_not_click() {
 fn filter_cases(m: &Arc<Media>) -> Vec<Case> {
     let tones = Sound::Tones;
     let mut cases = Vec::new();
-    for model in [FilterModel::Club, FilterModel::Ladder] {
+    for model in [
+        FilterModel::Standard,
+        FilterModel::Club,
+        FilterModel::Ladder,
+    ] {
         let mut sweep = case(
             &format!("filter low, high, off {model:?}"),
             m,
