@@ -1201,3 +1201,86 @@ fn the_mixer_fx_fade_setting_reaches_the_engine() {
     prefs(&mut h.app);
     assert_eq!(fades(&h.app), vec![0.0], "off: cut");
 }
+
+/// A bass tone at 240 BPM (a bar a second): 16 bars, a 16-bar break where
+/// it nearly stops, 24 bars again.
+fn bass_wav(dir: &Path, name: &str) -> PathBuf {
+    let bars = [(16, 1.0), (16, 0.1), (24, 1.0)];
+    let mut samples = Vec::new();
+    let mut i = 0usize;
+    for (count, level) in bars {
+        for _ in 0..count * RATE as usize {
+            let t = i as f64 / f64::from(RATE);
+            let v = (level * 16_000.0 * (std::f64::consts::TAU * 55.0 * t).sin()) as i16;
+            samples.extend([v, v]);
+            i += 1;
+        }
+    }
+    write_wav(dir, name, &samples)
+}
+
+#[test]
+fn set_section_cues_fills_the_free_hotcues_with_the_drops_and_breaks() {
+    let mut h = Harness::new("section-cues");
+    let file = bass_wav(&h.dir, "bass");
+    let id = h.app.browser.add_files(std::slice::from_ref(&file))[0];
+    let grid = backspn_library::AnalysisUpdate {
+        bpm: Some(240.0),
+        grid_anchor_s: Some(0.0),
+        ..Default::default()
+    };
+    h.app
+        .browser
+        .library()
+        .unwrap()
+        .save_analysis(id, &grid)
+        .unwrap();
+    h.app.load_from_library(0, id);
+    h.until("deck A loads", |app| app.decks[0].track_id() == Some(id));
+    h.until_engine("the engine has the track and its grid", |s| {
+        s.decks[0].loaded && s.decks[0].grid.is_some()
+    });
+    h.frame();
+    h.press(Action::Hotcue { deck: 0, slot: 0 });
+    h.until("the user's hotcue is stored", |app| {
+        app.browser
+            .library_cues(id)
+            .iter()
+            .any(|c| c.hotcue == Some(0))
+    });
+    let grid = h.app.engine_state().decks[0].grid.unwrap();
+    let ctx = h.ctx.clone();
+    h.app.decks[0].find_sections(grid, &ctx);
+    h.until("the section cues are stored", |app| {
+        app.browser
+            .library_cues(id)
+            .iter()
+            .any(crate::section_cues::is_auto)
+    });
+    let mut cues: Vec<(Option<u8>, String, f64)> = h
+        .app
+        .browser
+        .library_cues(id)
+        .into_iter()
+        .filter(|c| c.hotcue.is_some())
+        .map(|c| (c.hotcue, c.name, c.start_s))
+        .collect();
+    cues.sort_by_key(|c| c.0);
+    let user = cues[0].clone();
+    assert_eq!((user.0, user.2), (Some(0), 0.0), "the user's hotcue stays");
+    assert!(!user.1.starts_with(crate::section_cues::PREFIX));
+    let sections: Vec<(Option<u8>, &str, f64)> = cues[1..]
+        .iter()
+        .map(|(slot, name, at)| (*slot, name.as_str(), (at * 1000.0).round() / 1000.0))
+        .collect();
+    assert_eq!(
+        sections,
+        [
+            (Some(1), "auto: Break", 16.0),
+            (Some(2), "auto: Drop", 32.0)
+        ]
+    );
+    h.until_engine("the deck has the new hotcues", |s| {
+        s.decks[0].hotcues[1].is_some() && s.decks[0].hotcues[2].is_some()
+    });
+}

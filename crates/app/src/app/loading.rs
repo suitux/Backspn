@@ -169,6 +169,11 @@ impl App {
                 }
                 DeckEvent::CuePick { deck, index } => self.pick_cue(deck, index),
                 DeckEvent::CueRename { deck, name } => self.rename_cue(deck, &name),
+                DeckEvent::SectionCues {
+                    deck,
+                    found,
+                    beat_s,
+                } => self.set_section_cues(deck, &found, beat_s),
                 DeckEvent::Duplicate { deck, from } => {
                     let source = self.engine_state().decks[from];
                     if source.loaded {

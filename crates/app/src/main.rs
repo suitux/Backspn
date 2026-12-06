@@ -48,6 +48,7 @@ mod sample_capture;
 mod sample_view;
 mod screen;
 mod search_combo;
+mod section_cues;
 mod select;
 mod selection;
 mod set_folder;

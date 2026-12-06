@@ -14,6 +14,7 @@ use crate::covers;
 use crate::cue_list::CueList;
 use crate::deck_informer::{DeckInformer, Key, Notice};
 use crate::grid_edit::GridEdit;
+use crate::section_cues::SectionJob;
 use crate::theme;
 use crate::waveform::{self, Peaks};
 
@@ -254,6 +255,12 @@ pub enum DeckEvent {
         deck: usize,
         name: String,
     },
+    /// Drops and breaks found in the deck's track, to set as section cues.
+    SectionCues {
+        deck: usize,
+        found: Vec<backspn_analysis::sections::Section>,
+        beat_s: f64,
+    },
 }
 
 #[derive(Default)]
@@ -312,6 +319,8 @@ pub struct DeckView {
     cue_map: bool,
     cue_name: Option<String>,
     confirm_autogrid: bool,
+    /// The drop and break detection running for the loaded track.
+    sections: Option<SectionJob>,
     /// Width the grid panel needs on one row, measured last frame.
     grid_row_width: f32,
     pub tick: bool,
@@ -374,6 +383,7 @@ impl DeckView {
             cue_map: false,
             cue_name: None,
             confirm_autogrid: false,
+            sections: None,
             grid_row_width: 0.0,
             tick: false,
             focused: false,
@@ -717,6 +727,41 @@ impl DeckView {
         self.loaded.as_ref().and_then(|l| l.track_id)
     }
 
+    /// Starts looking for the loaded track's drops and breaks on `grid`.
+    pub fn find_sections(&mut self, grid: Grid, ctx: &egui::Context) {
+        let Some(l) = &self.loaded else { return };
+        let ctx = ctx.clone();
+        self.sections =
+            SectionJob::start(Arc::clone(&l.audio), grid, move || ctx.request_repaint());
+    }
+
+    /// Whether drops and breaks are being looked for.
+    pub fn finding_sections(&self) -> bool {
+        self.sections.is_some()
+    }
+
+    /// The drops and breaks found, for the track still loaded.
+    fn poll_sections(&mut self) -> Option<DeckEvent> {
+        let job = self.sections.as_ref()?;
+        let found = match job.poll() {
+            Ok(None) => return None,
+            Ok(Some(found)) => Some(found),
+            Err(()) => None,
+        };
+        let job = self.sections.take()?;
+        let still_loaded = self
+            .loaded
+            .as_ref()
+            .is_some_and(|l| Arc::ptr_eq(&l.audio, &job.track));
+        found
+            .filter(|_| still_loaded)
+            .map(|found| DeckEvent::SectionCues {
+                deck: self.index,
+                found,
+                beat_s: job.beat_s,
+            })
+    }
+
     pub fn audio(&self) -> Option<(Arc<backspn_decode::Track>, String)> {
         let l = self.loaded.as_ref()?;
         let name = l
@@ -774,6 +819,7 @@ impl DeckView {
     #[allow(clippy::too_many_lines)]
     pub fn poll(&mut self, out: &mut Vec<Command>) -> Vec<DeckEvent> {
         let mut events = std::mem::take(&mut self.events);
+        events.extend(self.poll_sections());
         while let Some(loading) = &mut self.loading {
             let event = match loading.events.try_recv() {
                 Ok(event) => event,
