@@ -214,3 +214,41 @@ fn audio_callback_does_not_allocate() {
     }
     assert_eq!(allocations() - before, 0, "the audio callback allocated");
 }
+
+/// A load over a playing deck, and an unload, wait for the deck's fade
+/// without allocating.
+#[test]
+fn a_held_load_does_not_allocate() {
+    let rate = 44_100u32;
+    let track = |speed: f32| {
+        let samples = (0..rate * 4)
+            .flat_map(|i| {
+                let v = (i as f32 * speed).sin() * 0.3;
+                [v, v]
+            })
+            .collect();
+        Arc::new(Track::from_stereo(rate, samples))
+    };
+    let next = track(0.03);
+    let (mut renderer, mut controller) = channel(rate);
+    let mut out = vec![0.0f32; 2 * 256];
+    for c in [DeckCommand::Load(track(0.02)), DeckCommand::Play] {
+        controller.send(Command::Deck(0, c)).unwrap();
+    }
+    for _ in 0..10 {
+        renderer.render(&mut out, 2, None);
+    }
+
+    let before = allocations();
+    for c in [
+        DeckCommand::Load(next),
+        DeckCommand::Play,
+        DeckCommand::Unload,
+    ] {
+        controller.send(Command::Deck(0, c)).unwrap();
+        for _ in 0..10 {
+            renderer.render(&mut out, 2, None);
+        }
+    }
+    assert_eq!(allocations() - before, 0, "a held load allocated");
+}

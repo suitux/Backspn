@@ -1,3 +1,5 @@
+pub mod click;
+
 use std::f64::consts::PI;
 
 #[derive(Debug, Clone, Copy, Default)]

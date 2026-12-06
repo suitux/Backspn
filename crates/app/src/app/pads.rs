@@ -257,13 +257,13 @@ fn pad_label(action: Action, pages: PadPages) -> String {
         Action::Hotcue { slot, .. } => (slot + 1).to_string(),
         Action::PadFx { bank, pad, .. } => pad_fx::factory(bank, pad)
             .map_or_else(|| format!("FX {}", pad + 1), |p| p.kind.name().to_owned()),
-        Action::BeatJumpPad { pad, .. } => pads::beat_jump(pages.beat_jump, pad)
-            .map(|(size, forward)| {
+        Action::BeatJumpPad { pad, .. } => {
+            pads::beat_jump(pages.beat_jump, pad).map_or_default(|(size, forward)| {
                 let arrow = if forward { "▶" } else { "◀" };
                 let beats = size.map_or(MoveSize::FINE.beats().unwrap_or(0.0), f64::abs);
                 format!("{arrow} {}", crate::screen::beats_label(beats))
             })
-            .unwrap_or_default(),
+        }
         Action::SampleCell { slot, cell, .. } => format!("{}·{}", slot + 1, cell + 1),
         Action::KeyboardPad { pad, .. } if pages.key_cue.is_none() => (pad + 1).to_string(),
         Action::KeyboardPad { pad, .. } => key(pages.keyboard, pad),

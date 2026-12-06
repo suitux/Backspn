@@ -596,6 +596,7 @@ name = "backspn-deck"
 version = "0.0.38"
 dependencies = [
  "backspn-decode",
+ "backspn-dsp",
  "backspn-formats",
  "backspn-stretch",
 ]
@@ -631,6 +632,7 @@ version = "0.0.38"
 dependencies = [
  "backspn-deck",
  "backspn-decode",
+ "backspn-dsp",
  "backspn-fx",
  "backspn-link",
  "backspn-mixer",

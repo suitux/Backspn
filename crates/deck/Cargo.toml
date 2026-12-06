@@ -13,3 +13,6 @@ workspace = true
 backspn-decode = { path = "../decode" }
 backspn-formats = { path = "../formats" }
 backspn-stretch = { path = "../stretch" }
+
+[dev-dependencies]
+backspn-dsp = { path = "../dsp" }
