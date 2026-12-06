@@ -709,8 +709,10 @@ version = "0.0.38"
 dependencies = [
  "backspn-analysis",
  "backspn-decode",
+ "log",
  "objc2-foundation 0.3.2",
  "ort",
+ "realfft",
  "sha2",
  "thiserror 2.0.21",
  "ureq",
