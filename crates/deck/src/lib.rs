@@ -3,6 +3,7 @@ mod grid;
 mod keylock;
 mod loop_move;
 mod resample;
+mod seam;
 
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ pub use loop_move::LoopEdge;
 
 use freeze::{Freeze, PadChange, SLICES, round_beat};
 use resample::Kernel;
+use seam::{Seam, blend};
 
 pub const DECLICK_S: f64 = 0.004;
 pub const HOTCUES: usize = 8;
@@ -250,6 +252,10 @@ pub struct Deck {
     looping: Option<Loop>,
     gain: f32,
     gain_step: f32,
+    /// The fade where the playhead goes round a loop.
+    seam: Seam,
+    /// The same for each layer's keylock input, read ahead of the playhead.
+    read_seams: Vec<Seam>,
     pending: Option<Pending>,
     scratch: Option<f64>,
     scratch_speed: f64,
@@ -315,6 +321,8 @@ impl Deck {
             looping: None,
             gain: 0.0,
             gain_step: 1.0 / ramp_frames,
+            seam: Seam::new(1.0 / ramp_frames),
+            read_seams: vec![Seam::new(1.0 / ramp_frames); layers],
             pending: None,
             scratch: None,
             scratch_speed: 0.0,
@@ -809,10 +817,21 @@ impl Deck {
         let looping = self.looping.unwrap_or_default();
         let step = if self.reverse { -step } else { step };
         for i in segment {
+            let seam = self.seam.next();
             for (o, track) in out.iter_mut().zip(layers) {
-                o[i] = self.kernel.sample(|k| track.frame(k), self.position, step);
+                let new = self.kernel.sample(|k| track.frame(k), self.position, step);
+                o[i] = match seam {
+                    Some((share, ahead)) => {
+                        // The fade reads at the same speed: the kernel's width follows it.
+                        let old =
+                            self.kernel
+                                .sample(|k| track.frame(k), self.position + ahead, step);
+                        blend(new, old, share)
+                    }
+                    None => new,
+                };
             }
-            self.position = looping.wrap(self.position, self.position + step);
+            self.position = self.seam.advance(looping, self.position, step);
         }
     }
 
@@ -833,15 +852,13 @@ impl Deck {
         self.carry = wanted - n_in as f64;
         let step = self.rate_ratio();
         let looping = self.looping.unwrap_or_default();
-        let start = looping.wrap(self.position, self.read);
+        let start = self.read;
         for (l, track) in layers.iter().enumerate() {
-            let mut read = start;
+            let read = self.read_seams[l].enter(looping, self.position, start);
             let (input, _) = self.stretch_in[l].as_chunks_mut::<2>();
-            for frame in &mut input[..n_in] {
-                *frame = self.kernel.sample(|k| track.frame(k), read, step);
-                read = looping.wrap(read, read + step);
-            }
-            self.read = read;
+            let kernel = &self.kernel;
+            let sample = |at| kernel.sample(|k| track.frame(k), at, step);
+            self.read = self.read_seams[l].read(sample, looping, read, step, &mut input[..n_in]);
             let out_flat = out[l][segment.clone()].as_flattened_mut();
             self.stretchers[l].process(&self.stretch_in[l][..2 * n_in], out_flat);
         }
@@ -883,6 +900,9 @@ impl Deck {
         self.read = pos;
         self.carry = 0.0;
         self.position = target;
+        for seam in &mut self.read_seams {
+            seam.stop();
+        }
     }
 
     fn apply_pending(&mut self) {
@@ -905,6 +925,9 @@ impl Deck {
             None => self.position,
         };
         self.position = target;
+        if pending.jump_to.is_some() {
+            self.seam.stop();
+        }
         if self.keylock && (pending.jump_to.is_some() || pending.keylock.is_some()) {
             self.prime_keylock(target);
         }
@@ -1044,6 +1067,10 @@ impl Deck {
         self.grid = None;
         self.hotcues = [None; HOTCUES];
         self.looping = None;
+        self.seam.stop();
+        for seam in &mut self.read_seams {
+            seam.stop();
+        }
         for stretcher in &mut self.stretchers {
             stretcher.reset();
         }
