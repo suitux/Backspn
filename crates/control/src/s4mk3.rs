@@ -1340,6 +1340,9 @@ fn run(
     for report in layout.connect_reports {
         drop(device.write(report));
     }
+    if layout.name == crate::kontrol::s4mk2::NAME {
+        drop(device.send_feature_report(&crate::kontrol::s4mk2::FULL_BRIGHTNESS));
+    }
     let mut buf = [0u8; 512];
     for &(id, len) in layout.initial_reports {
         let mut report = vec![0u8; len];
