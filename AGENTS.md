@@ -16,6 +16,10 @@ ONNX model, downloaded with permission and verified by SHA-256) and `link`
   Commands go through `rtrb`, freed data goes back through the garbage
   channel, state uses atomics/triple buffer.
 - DSP/analysis refactors: check bit for bit against the previous output.
+- Each channel's deck or sample deck and stem controls render on a worker
+  thread of their own (`crates/engine/src/channel_workers.rs`): that
+  rendering touches only its own channel; anything that needs several
+  channels runs after, on the audio thread.
 
 ## Way of working
 
