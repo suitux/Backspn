@@ -609,6 +609,7 @@ name = "backspn-deck"
 version = "0.0.39"
 dependencies = [
  "backspn-decode",
+ "backspn-dsp",
  "backspn-formats",
  "backspn-stretch",
 ]
