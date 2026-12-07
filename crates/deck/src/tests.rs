@@ -392,6 +392,57 @@ fn auto_loop_uses_beats_and_toggles() {
 }
 
 #[test]
+fn only_a_loop_of_whole_beats_keeps_the_beat() {
+    let mut deck = with_grid(120.0, 0.0);
+    deck.handle(Command::SetSnap(true));
+    deck.handle(Command::Seek { seconds: 2.1 });
+    assert!(!deck.loops_off_the_beat(), "no loop");
+    deck.handle(Command::AutoLoop { beats: 2.0 });
+    assert!(!deck.loops_off_the_beat(), "two beats");
+    deck.handle(Command::LoopScale(0.5));
+    assert!(!deck.loops_off_the_beat(), "one beat");
+    deck.handle(Command::LoopScale(0.5));
+    assert!(deck.loops_off_the_beat(), "half a beat");
+    deck.handle(Command::LoopScale(3.0));
+    assert!(deck.loops_off_the_beat(), "a beat and a half");
+    deck.handle(Command::LoopToggle);
+    assert!(!deck.loops_off_the_beat(), "loop off");
+}
+
+#[test]
+fn a_beat_shift_inside_a_loop_goes_round_it() {
+    for (from, beats, to) in [(2.1, -0.5, 2.35), (2.4, 0.5, 2.15), (2.1, 0.5, 2.35)] {
+        let mut deck = with_grid(120.0, 0.0);
+        deck.handle(Command::SetSnap(true));
+        deck.handle(Command::Seek { seconds: 2.1 });
+        deck.handle(Command::AutoLoop { beats: 1.0 });
+        deck.handle(Command::Seek { seconds: from });
+        deck.shift_beats(beats);
+        assert_near(deck.state().position_s, to);
+    }
+    let mut deck = with_grid(120.0, 0.0);
+    deck.handle(Command::Seek { seconds: 2.1 });
+    deck.shift_beats(-0.5);
+    assert_near(deck.state().position_s, 1.85);
+}
+
+#[test]
+fn a_loop_cut_short_is_off_the_beat_before_the_deck_is_folded_into_it() {
+    let mut deck = with_grid(120.0, 0.0);
+    deck.handle(Command::SetSnap(true));
+    deck.handle(Command::Seek { seconds: 2.0 });
+    deck.handle(Command::AutoLoop { beats: 1.0 });
+    deck.handle(Command::Play);
+    let mut out = vec![0.0f32; 2 * 64];
+    while deck.state().position_s < 2.4 {
+        deck.process(&mut out);
+    }
+    deck.handle(Command::LoopScale(0.5));
+    assert!(deck.state().position_s > 2.25, "not folded yet");
+    assert!(deck.loops_off_the_beat());
+}
+
+#[test]
 fn snapped_loops_start_on_the_nearest_beat() {
     let mut deck = with_grid(120.0, 0.0);
     deck.handle(Command::SetSnap(true));

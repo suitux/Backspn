@@ -320,6 +320,40 @@ fn reverse_on_a_synced_deck_plays_back_without_phase_jumps() {
 }
 
 #[test]
+fn a_synced_deck_stays_in_a_loop_shorter_than_a_beat() {
+    let mut decks = [deck(120.0, 0.0), deck(120.0, 0.0)];
+    let mut sync = Sync::default();
+    sync.handle(Command::SetMaster(Some(0)));
+    sync.handle(Command::SetSync(1, true));
+    decks[0].handle(DeckCommand::Play);
+    decks[1].handle(DeckCommand::SetSnap(true));
+    decks[1].handle(DeckCommand::Seek { seconds: 20.0 });
+    decks[1].handle(DeckCommand::Play);
+    run(&mut sync, &mut decks, 20);
+    decks[1].handle(DeckCommand::AutoLoop { beats: 1.0 });
+    run(&mut sync, &mut decks, 6);
+    decks[1].handle(DeckCommand::LoopScale(0.5));
+    let state = decks[1].state();
+    let (start, end) = (state.loop_start_s.unwrap(), state.loop_end_s.unwrap());
+    assert!(
+        (end - start - 0.25).abs() < 1e-9,
+        "half a beat: {start}..{end}"
+    );
+    run(&mut sync, &mut decks, 4);
+    for _ in 0..200 {
+        run(&mut sync, &mut decks, 1);
+        let now = decks[1].state().position_s;
+        assert!(
+            (start - 0.01..=end + 0.07).contains(&now),
+            "inside {start}..{end}: {now}"
+        );
+    }
+    decks[1].handle(DeckCommand::LoopToggle);
+    run(&mut sync, &mut decks, 50);
+    assert!(phase_gap(&decks[0], &decks[1]) < 0.01, "back on the beat");
+}
+
+#[test]
 fn reversing_the_master_leaves_the_follower_alone() {
     let mut decks = [deck(128.0, 0.0), deck(128.0, 0.0)];
     let mut sync = Sync::default();

@@ -388,7 +388,7 @@ impl Sync {
         let bpm = 60.0 / grid.period_at(deck.state().position_s);
         let multiple = grid_multiple(clock_bpm, bpm);
         let tempo = clock_bpm * multiple / bpm * self.bend[i];
-        let away = deck.state().reverse || deck.state().scratching;
+        let away = deck.state().reverse || deck.state().scratching || deck.loops_off_the_beat();
         if !deck.is_playing() || !phase_lock || away {
             deck.set_tempo(tempo);
             return;

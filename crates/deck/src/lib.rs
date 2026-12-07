@@ -23,6 +23,7 @@ pub const MIN_TEMPO: f64 = 0.05;
 pub const MAX_TEMPO: f64 = 4.0;
 const DEFAULT_BEAT_S: f64 = 0.5;
 const MIN_LOOP_BEATS: f64 = 1.0 / 32.0;
+const WHOLE_BEATS_TOLERANCE: f64 = 0.01;
 const MIN_LOOP_S: f64 = MIN_LOOP_BEATS * 60.0 / 300.0;
 const SUB_BLOCK: usize = 64;
 const SCRATCH_LAG_S: f64 = 0.02;
@@ -598,6 +599,26 @@ impl Deck {
         self.target_transport() != Transport::Stopped
     }
 
+    /// Whether the deck is going round a loop that is not a whole number of
+    /// beats long: every pass moves it against the beat, so nothing can hold
+    /// its phase until it leaves the loop.
+    pub fn loops_off_the_beat(&self) -> bool {
+        let Some(l) = self.looping.filter(|l| l.active) else {
+            return false;
+        };
+        // Where a jump under way lands: a resized loop folds the deck into it.
+        let position = self
+            .pending
+            .and_then(|p| p.jump_to)
+            .unwrap_or(self.position);
+        let Some(end) = l.end.filter(|end| (l.start..=*end).contains(&position)) else {
+            return false;
+        };
+        let rate = self.source_rate();
+        let beats = self.beats_of(end / rate) - self.beats_of(l.start / rate);
+        beats < 1.0 - WHOLE_BEATS_TOLERANCE || (beats - beats.round()).abs() > WHOLE_BEATS_TOLERANCE
+    }
+
     /// Whether the deck makes a sound now (playing, fading, scratching):
     /// cutting it would click.
     pub fn audible(&self) -> bool {
@@ -614,7 +635,12 @@ impl Deck {
         if self.track.is_none() {
             return;
         }
-        let target = self.clamp(self.position + beats * self.beat_frames());
+        // Inside a loop the shift goes round it: it never leaves the loop.
+        let mut target = self.position + beats * self.beat_frames();
+        if let Some(l) = self.looping {
+            target = l.wrap(self.position, target);
+        }
+        let target = self.clamp(target);
         self.jump(target, self.target_transport());
     }
 
