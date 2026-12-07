@@ -212,12 +212,21 @@ fn transport_switches_do_not_click(sound: Sound) {
     check(&cases);
 }
 
-/// Running off the end of a playing deck.
+/// Loading over, unloading and running off the end of a playing deck.
 #[test]
-fn track_ends_do_not_click() {
+fn loads_do_not_click() {
     let m = Arc::new(Media::new());
     let mut cases = Vec::new();
     for sound in TRACKS {
+        cases.push(case("load over a playing deck", &m, sound, |m| {
+            (
+                vec![],
+                vec![step([d0(DeckCommand::Load(Arc::clone(&m.other)))], 80.0)],
+            )
+        }));
+        cases.push(case("unload a playing deck", &m, sound, |_| {
+            (vec![], vec![step([d0(DeckCommand::Unload)], 80.0)])
+        }));
         cases.push(case("track end", &m, sound, |_| {
             (
                 vec![d0(DeckCommand::Seek { seconds: 23.5 })],
@@ -358,6 +367,12 @@ fn stem_switches_do_not_click() {
                 step([d0(DeckCommand::Pause)], 60.0),
                 step([d0(DeckCommand::Play)], 80.0),
             ],
+        )
+    }));
+    cases.push(case("stems: load a track over them", &m, stems, |m| {
+        (
+            vec![],
+            vec![step([d0(DeckCommand::Load(Arc::clone(&m.other)))], 80.0)],
         )
     }));
     check(&cases);
