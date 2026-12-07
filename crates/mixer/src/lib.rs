@@ -37,6 +37,8 @@ pub const LOW_CROSSOVER_HZ: f64 = 250.0;
 pub const HIGH_CROSSOVER_HZ: f64 = 2_500.0;
 const FILTER_Q: f64 = 1.0;
 const CONTROL_BLOCK: usize = 32;
+/// How long the channel filter takes to move between low- and high-pass.
+const FILTER_MODE_S: f64 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Band {
@@ -201,7 +203,10 @@ pub struct ChannelFilter {
     ladder: ZFilter,
     wet: Smoothed,
     knob: Smoothed,
-    high_pass: bool,
+    /// How much of the high-pass output plays (1) rather than the low-pass
+    /// (0): it moves smoothly when the knob crosses the middle, and stays
+    /// while the filter fades out.
+    high_pass: Smoothed,
 }
 
 impl ChannelFilter {
@@ -212,7 +217,7 @@ impl ChannelFilter {
             ladder: ZFilter::new(rate),
             wet: Smoothed::new(0.0, 0.01, rate),
             knob: Smoothed::new(0.0, 0.02, rate / CONTROL_BLOCK as f64),
-            high_pass: false,
+            high_pass: Smoothed::new(0.0, FILTER_MODE_S, rate),
         }
     }
 
@@ -225,7 +230,6 @@ impl ChannelFilter {
 
     fn start_block(&mut self, model: FilterModel, resonance: f32, rate: f64) {
         let knob = self.knob.tick();
-        self.high_pass = false;
         if model != FilterModel::Club {
             self.club.settle();
         }
@@ -234,8 +238,17 @@ impl ChannelFilter {
                 FilterSetting::Off => self.wet.set(0.0),
                 setting @ (FilterSetting::LowPass(hz) | FilterSetting::HighPass(hz)) => {
                     self.filter.set(hz, FILTER_Q, rate);
+                    let high = if matches!(setting, FilterSetting::HighPass(_)) {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    if self.wet.value() == 0.0 {
+                        // Silent: the mode starts where it belongs.
+                        self.high_pass = Smoothed::new(high, FILTER_MODE_S, rate);
+                    }
+                    self.high_pass.set(high);
                     self.wet.set(1.0);
-                    self.high_pass = matches!(setting, FilterSetting::HighPass(_));
                 }
             },
             FilterModel::Ladder => self.wet.set(0.0),
@@ -254,11 +267,11 @@ impl ChannelFilter {
             FilterModel::Club => return self.club.tick(frame),
             FilterModel::Standard => {}
         }
+        let high = self.high_pass.tick();
         for (ch, x) in frame.iter_mut().enumerate() {
             let dry = *x;
             let (lp, hp) = self.filter.tick(ch, dry);
-            let filtered = if self.high_pass { hp } else { lp };
-            *x = dry + (filtered - dry) * wet;
+            *x = dry + (filter_mode_mix(lp, hp, high) - dry) * wet;
         }
     }
 
@@ -656,6 +669,18 @@ impl Mixer {
     }
 }
 
+/// The Standard filter's output: the low-pass at 0, the high-pass at 1
+/// (exactly, so a filter at rest plays as before), blended between.
+fn filter_mode_mix(lp: f32, hp: f32, high: f32) -> f32 {
+    if high <= 0.0 {
+        lp
+    } else if high >= 1.0 {
+        hp
+    } else {
+        lp + (hp - lp) * high
+    }
+}
+
 fn mono([l, r]: [f32; 2]) -> [f32; 2] {
     let m = f32::midpoint(l, r);
     [m, m]
@@ -669,5 +694,7 @@ fn db_to_gain(db: f32) -> f32 {
     }
 }
 
+#[cfg(test)]
+mod filter_clicks;
 #[cfg(test)]
 mod tests;
