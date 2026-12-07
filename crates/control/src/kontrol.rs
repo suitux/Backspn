@@ -56,14 +56,6 @@ fn default_mappings(layout: &Layout, extra: Vec<Mapping>) -> Vec<Mapping> {
         .into_iter()
         .filter(|m| layout.has_input(m))
         .collect();
-    for (name, action) in [
-        ("Mixer.Cue Mix", Action::CueMix),
-        ("Mixer.Cue Volume", Action::CueVolume),
-    ] {
-        if layout.has(name) {
-            v.push(map(name, action, Interaction::Direct));
-        }
-    }
     v.extend(extra);
     v
 }

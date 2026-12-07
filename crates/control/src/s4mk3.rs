@@ -1701,6 +1701,8 @@ pub fn default_mappings() -> Vec<Mapping> {
     );
     map("Mixer.Xfader", Action::Crossfader, Interaction::Direct);
     map("Mixer.Master", Action::MasterVolume, Interaction::Direct);
+    map("Mixer.Cue Mix", Action::CueMix, Interaction::Direct);
+    map("Mixer.Cue Volume", Action::CueVolume, Interaction::Direct);
     map("Mixer.Quant", Action::Quantize, Interaction::Toggle);
     for m in &mut v {
         m.invert = matches!(m.action, Action::Tempo { .. });
@@ -1802,6 +1804,22 @@ pub(crate) mod tests {
         let upgraded = (S4.upgrade.expect("upgrade"))(&saved).expect("moved");
         assert_eq!(upgraded.action, Action::HardwareMasterVolume);
         assert_eq!(upgraded.input, saved.input);
+    }
+
+    #[test]
+    fn headphone_knobs_drive_the_cue_mix_and_volume() {
+        let defaults = (S4.default_mappings)();
+        let action = |name: &str| {
+            let mut found = defaults
+                .iter()
+                .filter(|m| m.input == Input::Hid(name.into()))
+                .map(|m| &m.action);
+            let action = found.next().copied();
+            assert!(found.next().is_none(), "{name} is mapped once");
+            action
+        };
+        assert_eq!(action("Mixer.Cue Mix"), Some(Action::CueMix));
+        assert_eq!(action("Mixer.Cue Volume"), Some(Action::CueVolume));
     }
 
     fn report1(set: &[(usize, u8)]) -> Vec<u8> {
