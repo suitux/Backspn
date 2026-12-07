@@ -11,7 +11,7 @@ use std::sync::Arc;
 use backspn_dsp::click::LIMITS;
 use backspn_engine::{
     Assign, Band, Command, CueKind, DeckCommand, EqModel, FilterModel, Grid, HOTCUES, HotcuePoint,
-    MixerCommand, StemCommand, StemControls, SyncCommand,
+    LoopEdge, MixerCommand, StemCommand, StemControls, SyncCommand,
 };
 use clicks::{Bus, Case, Media, Script, Step, deck, measure_case, mixer, playing, step, takes};
 
@@ -237,6 +237,83 @@ fn loads_do_not_click() {
     check(&cases);
 }
 
+/// Loops going round, set by hand, rolled, resized and moved.
+#[test]
+fn loops_do_not_click() {
+    let m = Arc::new(Media::new());
+    let mut cases = Vec::new();
+    for sound in TRACKS {
+        cases.push(case("loop 1 beat going round", &m, sound, |_| {
+            (
+                vec![],
+                vec![step([d0(DeckCommand::AutoLoop { beats: 1.0 })], 1_100.0)],
+            )
+        }));
+        cases.push(case("loop 1/4 beat going round", &m, sound, |_| {
+            (
+                vec![],
+                vec![step([d0(DeckCommand::AutoLoop { beats: 0.25 })], 800.0)],
+            )
+        }));
+        cases.push(case("loop 1/16 beat going round", &m, sound, |_| {
+            (
+                vec![],
+                vec![step(
+                    [d0(DeckCommand::AutoLoop { beats: 1.0 / 16.0 })],
+                    400.0,
+                )],
+            )
+        }));
+        // By hand, off the beat: the seam is anywhere in the music.
+        cases.push(case("loop in, out by hand, exit", &m, sound, |_| {
+            (
+                vec![],
+                vec![
+                    step([d0(DeckCommand::LoopIn)], 230.0),
+                    step([d0(DeckCommand::LoopOut)], 700.0),
+                    step([d0(DeckCommand::LoopToggle)], 120.0),
+                ],
+            )
+        }));
+        cases.push(case("loop roll 1/4 and slip back", &m, sound, |_| {
+            (
+                vec![],
+                vec![
+                    step(
+                        [
+                            d0(DeckCommand::SetSlip(true)),
+                            d0(DeckCommand::AutoLoop { beats: 0.25 }),
+                        ],
+                        400.0,
+                    ),
+                    step(
+                        [d0(DeckCommand::LoopToggle), d0(DeckCommand::SetSlip(false))],
+                        150.0,
+                    ),
+                ],
+            )
+        }));
+        cases.push(case("loop halve, double, move", &m, sound, |_| {
+            (
+                vec![d0(DeckCommand::AutoLoop { beats: 2.0 })],
+                vec![
+                    step([d0(DeckCommand::LoopScale(0.5))], 600.0),
+                    step([d0(DeckCommand::LoopScale(2.0))], 300.0),
+                    step(
+                        [d0(DeckCommand::MoveLoop {
+                            edge: LoopEdge::Both,
+                            beats: Some(1.0),
+                            steps: 1,
+                        })],
+                        600.0,
+                    ),
+                ],
+            )
+        }));
+    }
+    check(&cases);
+}
+
 /// Deck 2 leads at 124 BPM out of phase, its fader down: the master, so
 /// deck 1 is the one that moves when it syncs.
 fn lead(m: &Media) -> Vec<Command> {
@@ -359,6 +436,12 @@ fn stem_switches_do_not_click() {
     }));
     cases.push(case("stems beat jump", &m, stems, |_| {
         (vec![], vec![step([jump(4.0)], 120.0)])
+    }));
+    cases.push(case("stems loop 1/4 going round", &m, stems, |_| {
+        (
+            vec![],
+            vec![step([d0(DeckCommand::AutoLoop { beats: 0.25 })], 800.0)],
+        )
     }));
     cases.push(case("stems pause, play", &m, stems, |_| {
         (
