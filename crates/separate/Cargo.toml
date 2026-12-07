@@ -13,6 +13,7 @@ thiserror.workspace = true
 backspn-analysis = { path = "../analysis" }
 backspn-decode = { path = "../decode" }
 ureq = "3"
+realfft = "3.5.0"
 
 # The runtime is a library shipped with the app (packaging/*/onnxruntime.sh)
 # and loaded only when stems are generated, so the app starts on any processor

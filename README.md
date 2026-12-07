@@ -430,7 +430,7 @@ it) and `BACKSPN_MAPPINGS` to another `mappings.json`.
 | `library.sqlite` | The library: tracks, analysis, cues, playlists, history and sample sets |
 | `Kits/<kit>/` | Drum Machine kits: a `kit.json` plus the kit's sounds |
 | `Covers/` | Imported cover art |
-| `models/htdemucs_fp16weights.onnx` | The stem separation model, downloaded on first use |
+| `models/htdemucs_core.onnx` | The stem separation model, downloaded on first use |
 | `Backup/` | Library backups and `.bak` copies made before settings are rewritten |
 | `Logs/Backspn.log` | The session log |
 | `Crashlogs/last-crash.txt` | The report of the last unclean exit |
