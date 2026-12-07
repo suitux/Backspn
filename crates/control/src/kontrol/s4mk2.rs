@@ -18,6 +18,14 @@ const R80: usize = 0;
 const R81: usize = 52;
 const R82: usize = 114;
 const SINGLE: Option<(u8, u8)> = Some((0x7F, 0x09));
+/// Sent once at every connect: feature report 0xF0 at full in all 36
+/// places sets the brightness of the lights the device drives itself, the
+/// main out level meter among them.
+pub(crate) const FULL_BRIGHTNESS: [u8; 37] = {
+    let mut report = [0x7F; 37];
+    report[0] = 0xF0;
+    report
+};
 const METER_ON: u8 = 0x7F;
 const JOG_STEPS: f64 = 1024.0;
 
@@ -65,7 +73,9 @@ fn buttons() -> Vec<Button> {
         plain("Left.Loop.Push", 0x13, 0x02),
         plain("Left.Loop.Active", 0x13, 0x01),
         plain("Left.Jog.Touch", 0x11, 0x01),
-        b("Left.Deck Select", 0x0F, 0x20, at(R81, 0x2E)),
+        // The DECK C button's own light; the deck letters A and C beside the
+        // loop display are separate lights (`DECK_LETTERS`, Display.Deck C/D).
+        b("Left.Deck Select", 0x0F, 0x20, at(R82, 0x13)),
         led_only("Left.Display.Deck C/D", 1, at(R81, 0x31)),
         b("Left.Load", 0x0F, 0x10, at(R82, 0x14)),
         b("Left.FX.Button 1", 0x12, 0x80, at(R82, 0x01)),
@@ -84,7 +94,7 @@ fn buttons() -> Vec<Button> {
         plain("Right.Loop.Push", 0x13, 0x10),
         plain("Right.Loop.Active", 0x13, 0x08),
         plain("Right.Jog.Touch", 0x11, 0x02),
-        b("Right.Deck Select", 0x0A, 0x20, at(R81, 0x34)),
+        b("Right.Deck Select", 0x0A, 0x20, at(R82, 0x16)),
         led_only("Right.Display.Deck C/D", 2, at(R81, 0x37)),
         b("Right.Load", 0x0A, 0x10, at(R82, 0x15)),
         b("Right.FX.Button 1", 0x10, 0x08, at(R82, 0x0D)),
@@ -112,7 +122,14 @@ fn buttons() -> Vec<Button> {
         b("Mixer.Preview", 0x0F, 0x01, at(R81, 0x3D)),
         b("Mixer.LoopRec.Record", 0x0F, 0x04, at(R80, 0x34)),
         b("Mixer.Quant", 0x0A, 0x08, at(R80, 0x31)),
-        plain("Mixer.Snap", 0x0A, 0x02),
+        // Read from the device: SIZE and PLAY beside REC, UNDO above PLAY
+        // (named Delete in mapping files), MASTER between SNAP and QUANT.
+        plain("Mixer.LoopRec.Size", 0x0F, 0x08),
+        plain("Mixer.LoopRec.Play", 0x0F, 0x02),
+        plain("Mixer.LoopRec.Delete", 0x0A, 0x01),
+        b("Mixer.Master Button", 0x0A, 0x04, at(R80, 0x30)),
+        // Its light sits left of MASTER's (0x30), as QUANT's is right of it.
+        b("Mixer.Snap", 0x0A, 0x02, at(R80, 0x2F)),
         led_only("Mixer.A.Loaded", 3, at(R80, 0x10)),
         led_only("Mixer.B.Loaded", 4, at(R80, 0x18)),
         led_only("Mixer.C.Loaded", 5, at(R80, 0x08)),
@@ -215,7 +232,16 @@ const MASTER_PEAK: [usize; 2] = [0x3B, 0x3C];
 const LOOP_DISPLAY: [usize; 2] = [0x1B, 0x2B];
 const SEGMENT_ON: u8 = 0x7F;
 
+/// The letters A (left) and B (right) beside each loop display: lit while
+/// the side plays its upper deck, dim on C / D.
+const DECK_LETTERS: [usize; 2] = [at(R81, 0x2E), at(R81, 0x34)];
+
 fn deck_leds(feedback: &Feedback, decoder: &Decoder, layer: [usize; 2], leds: &mut Leds) {
+    for (&deck, &led) in layer.iter().zip(&DECK_LETTERS) {
+        if let (Some(byte), Some((on, off))) = (leds.0.get_mut(led), SINGLE) {
+            *byte = if deck < 2 { on } else { off };
+        }
+    }
     let phase = loop_display::phase_ms();
     for (&deck, &first) in layer.iter().zip(&LOOP_DISPLAY) {
         let d = &feedback.decks[deck];
@@ -393,6 +419,17 @@ pub(super) fn default_mappings() -> Vec<Mapping> {
         },
         Interaction::Toggle,
     ));
+    for (name, part) in [
+        ("Mixer.LoopRec.Size", crate::LoopRecorderPart::Size),
+        ("Mixer.LoopRec.Play", crate::LoopRecorderPart::Play),
+        ("Mixer.LoopRec.Delete", crate::LoopRecorderPart::Undo),
+    ] {
+        v.push(map(
+            name,
+            Action::LoopRecorder { part },
+            Interaction::Trigger,
+        ));
+    }
     v
 }
 
@@ -658,6 +695,82 @@ mod tests {
         assert_eq!(leds.0[d.led("Left.Remix.1").expect("led")], 0);
         assert_eq!(leds.0[d.led("Left.Remix.2").expect("led")], 0x3F);
         assert_eq!(leds.0[d.led("Left.Remix.3").expect("led")], 0x1F);
+    }
+
+    #[test]
+    fn the_loop_recorder_and_master_buttons_are_read() {
+        let mut d = Decoder::new(&LAYOUT);
+        let mut r = vec![0u8; 26];
+        r[0] = 0x01;
+        d.decode(&r);
+        for (name, byte, mask) in [
+            ("Mixer.LoopRec.Size", 0x0F, 0x08),
+            ("Mixer.LoopRec.Play", 0x0F, 0x02),
+            ("Mixer.LoopRec.Delete", 0x0A, 0x01),
+            ("Mixer.Master Button", 0x0A, 0x04),
+        ] {
+            r[byte] |= mask;
+            let events = d.decode(&r);
+            r[byte] &= !mask;
+            d.decode(&r);
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e.input == Input::Hid(name.into()) && e.pressed == Some(true)),
+                "{name}: {events:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_loop_recorder_buttons_are_mapped() {
+        use crate::LoopRecorderPart::{Play, Size, Undo};
+        let defaults = default_mappings();
+        let part = |name: &str| {
+            defaults
+                .iter()
+                .find(|m| m.input == Input::Hid(name.into()))
+                .map(|m| (m.action, m.interaction))
+        };
+        let recorder = |part| Action::LoopRecorder { part };
+        assert_eq!(
+            part("Mixer.LoopRec.Size"),
+            Some((recorder(Size), Interaction::Trigger))
+        );
+        assert_eq!(
+            part("Mixer.LoopRec.Play"),
+            Some((recorder(Play), Interaction::Trigger))
+        );
+        assert_eq!(
+            part("Mixer.LoopRec.Delete"),
+            Some((recorder(Undo), Interaction::Trigger))
+        );
+    }
+
+    #[test]
+    fn the_centre_buttons_have_their_lights_side_by_side() {
+        let d = Decoder::new(&LAYOUT);
+        assert_eq!(d.led("Mixer.Snap"), Some(at(R80, 0x2F)));
+        assert_eq!(d.led("Mixer.Master Button"), Some(at(R80, 0x30)));
+        assert_eq!(d.led("Mixer.Quant"), Some(at(R80, 0x31)));
+    }
+
+    #[test]
+    fn deck_letters_show_the_upper_deck_and_the_deck_buttons_have_their_own_lights() {
+        let f = Feedback::default();
+        let d = Decoder::new(&LAYOUT);
+        let mut leds = Leds::for_layout(&LAYOUT);
+        deck_leds(&f, &d, [0, 3], &mut leds);
+        assert_eq!(leds.0[at(R81, 0x2E)], 0x7F, "A lit");
+        assert_eq!(leds.0[at(R81, 0x34)], 0x09, "B dim on D");
+        assert_eq!(d.led("Left.Deck Select"), Some(at(R82, 0x13)));
+        assert_eq!(d.led("Right.Deck Select"), Some(at(R82, 0x16)));
+    }
+
+    #[test]
+    fn the_brightness_report_sets_every_place_to_full() {
+        assert_eq!(FULL_BRIGHTNESS[0], 0xF0);
+        assert!(FULL_BRIGHTNESS[1..].iter().all(|&b| b == 0x7F));
     }
 
     #[test]
