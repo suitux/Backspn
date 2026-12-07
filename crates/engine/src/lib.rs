@@ -35,6 +35,7 @@ pub use backspn_sampler::{
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, SampleFormat, StreamConfig, SupportedBufferSize};
+mod channel_workers;
 pub mod input;
 mod load_fade;
 pub mod loop_recorder;
@@ -47,6 +48,7 @@ use backspn_sync::midi_clock_in::ClockReceiver;
 pub use backspn_sync::{
     Command as SyncCommand, DEFAULT_CLOCK_BPM, MAX_CLOCK_BPM, MIN_CLOCK_BPM, SyncState,
 };
+use channel_workers::{ChannelWorkers, Channels, Source};
 use metronome::Metronome;
 pub use midi_clock::{
     ClockInput, ClockMessage, MidiClockFeed, MidiClockInFeed, MidiClockSink, MidiClockTap,
@@ -258,8 +260,7 @@ pub struct Renderer {
     record_dropped: u32,
     stem_strips: [StemStrip; DECKS],
     stem_masters: [Option<Box<StemMaster>>; DECKS],
-    stem_buffers: [Box<[f32]>; STEMS],
-    stem_bypass: Box<[f32]>,
+    channel_workers: ChannelWorkers,
     midi_clock: ClockSender,
     midi_clock_tap: Option<MidiClockTap>,
     midi_clock_in: ClockReceiver,
@@ -294,6 +295,24 @@ pub struct Controller {
 }
 
 pub fn channel(sample_rate: u32) -> (Renderer, Controller) {
+    channel_with_workers(sample_rate, ChannelWorkers::default_threads())
+}
+
+/// `channel`, with `workers` threads rendering channels beside the audio
+/// thread (`channel` starts one per channel beyond the audio thread's, as
+/// the cores allow). For tests and measures.
+pub fn channel_with_workers(sample_rate: u32, workers: usize) -> (Renderer, Controller) {
+    channel_with_period(sample_rate, workers, DEFAULT_BUFFER_FRAMES)
+}
+
+/// `channel_with_workers` for a device that calls back every
+/// `period_frames` frames: the workers' real-time priority is set for that
+/// period.
+pub fn channel_with_period(
+    sample_rate: u32,
+    workers: usize,
+    period_frames: u32,
+) -> (Renderer, Controller) {
     let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
     let (gc_tx, gc_rx) = rtrb::RingBuffer::new(GARBAGE_CAPACITY);
     let (state_in, state_out) = triple_buffer::TripleBuffer::new(&EngineState::default()).split();
@@ -324,8 +343,7 @@ pub fn channel(sample_rate: u32) -> (Renderer, Controller) {
         record_dropped: 0,
         stem_strips: std::array::from_fn(|_| StemStrip::new(f64::from(sample_rate))),
         stem_masters: std::array::from_fn(|_| None),
-        stem_buffers: std::array::from_fn(|_| buffer()),
-        stem_bypass: buffer(),
+        channel_workers: ChannelWorkers::new(sample_rate, workers, period_frames),
         midi_clock: ClockSender::default(),
         midi_clock_tap: None,
         midi_clock_in: ClockReceiver::default(),
@@ -597,52 +615,27 @@ impl Renderer {
         }
     }
 
-    fn render_sample_deck(&mut self, ch: usize, len: usize) {
-        let [a, b, c, d] = &mut self.stem_buffers;
-        let mut slots: [&mut [f32]; STEMS] =
-            [&mut a[..len], &mut b[..len], &mut c[..len], &mut d[..len]];
-        if let Some(deck) = &mut self.sample_deck[ch] {
-            deck.process(&mut slots);
-        }
-        let filter = self.mixer.filter_settings();
-        self.stem_strips[ch].process(
-            &mut slots,
-            &mut self.deck_buffers[ch][..len],
-            &mut self.stem_bypass[..len],
-            filter,
-        );
-    }
-
-    fn render_sample_channel(
-        &mut self,
-        ch: usize,
-        len: usize,
-        clock: &SyncState,
-        context: &mut backspn_fx::Context,
-    ) {
+    /// Sets a sample deck's tempo from the clock before it renders; returns
+    /// its beat then.
+    fn prepare_sample_deck(&mut self, ch: usize, clock: &SyncState) -> Option<f64> {
         let bend = self.sync.bend(ch);
-        let Some(sample_deck) = &mut self.sample_deck[ch] else {
-            return;
-        };
+        let sample_deck = self.sample_deck[ch].as_mut()?;
         if clock.master == Some(ch) {
             sample_deck.set_bend(bend);
         } else {
             sample_deck.follow_clock(clock.synced[ch], clock.clock_bpm, clock.clock_beat, bend);
         }
-        let beat = sample_deck.beat_position();
-        self.render_sample_deck(ch, len);
-        if let Some(sample_deck) = &self.sample_deck[ch]
-            && moving(beat, sample_deck.beat_position())
-        {
-            *context = backspn_fx::Context {
-                bpm: sample_deck.effective_bpm(),
-                beat,
-                beat_end: sample_deck.beat_position(),
-            };
-        }
-        self.fx
-            .process(ch, &mut self.deck_buffers[ch][..len], context);
-        self.finish_stems(ch, len);
+        Some(sample_deck.beat_position())
+    }
+
+    /// The effects' context for a sample deck that was at `beat`.
+    fn sample_context(&self, ch: usize, beat: Option<f64>) -> Option<backspn_fx::Context> {
+        let (sample_deck, beat) = (self.sample_deck[ch].as_ref()?, beat?);
+        moving(beat, sample_deck.beat_position()).then(|| backspn_fx::Context {
+            bpm: sample_deck.effective_bpm(),
+            beat,
+            beat_end: sample_deck.beat_position(),
+        })
     }
 
     fn stem_command(&mut self, deck: usize, command: StemCommand) {
@@ -659,24 +652,21 @@ impl Renderer {
         }
     }
 
-    fn render_stems(&mut self, ch: usize, len: usize) {
-        let [a, b, c, d] = &mut self.stem_buffers;
-        let mut stems: [&mut [f32]; STEMS] =
-            [&mut a[..len], &mut b[..len], &mut c[..len], &mut d[..len]];
-        self.decks[ch].process_layers(&mut stems);
-        let filter = self.mixer.filter_settings();
-        self.stem_strips[ch].process(
-            &mut stems,
-            &mut self.deck_buffers[ch][..len],
-            &mut self.stem_bypass[..len],
-            filter,
-        );
+    /// Channel `ch`'s rendering (`channel_workers`) into its buffer.
+    fn take_output(&mut self, ch: usize, len: usize) {
+        let out = &mut self.deck_buffers[ch][..len];
+        match self.channel_workers.output(ch, len) {
+            Some((sound, _)) => out.copy_from_slice(sound),
+            None => out.fill(0.0),
+        }
     }
 
     fn finish_stems(&mut self, ch: usize, len: usize) {
         let out = &mut self.deck_buffers[ch][..len];
-        for (x, y) in out.iter_mut().zip(&self.stem_bypass[..len]) {
-            *x += y;
+        if let Some((_, bypass)) = self.channel_workers.output(ch, len) {
+            for (x, y) in out.iter_mut().zip(bypass) {
+                *x += y;
+            }
         }
         if let Some(master) = &mut self.stem_masters[ch] {
             let (frames, _) = out.as_chunks_mut::<2>();
@@ -724,6 +714,37 @@ impl Renderer {
         if let Some(feed) = &mut self.input {
             feed.pull(frames);
         }
+        let sources: [Source; DECKS] = std::array::from_fn(|ch| {
+            if self.live[ch].is_some() {
+                Source::None
+            } else if self.sample_deck[ch].is_some() {
+                Source::Sample
+            } else {
+                Source::Deck
+            }
+        });
+        let mut sample_beats = [None; DECKS];
+        for (ch, beat) in sample_beats.iter_mut().enumerate() {
+            if sources[ch] == Source::Sample {
+                *beat = self.prepare_sample_deck(ch, &clock);
+            }
+        }
+        let before: [(Option<f64>, Option<f64>, bool); DECKS] = std::array::from_fn(|ch| {
+            let deck = &self.decks[ch];
+            (
+                deck.state().effective_bpm(),
+                deck.beat_position(),
+                deck.has_stems(),
+            )
+        });
+        let mut channels = Channels {
+            decks: &mut self.decks,
+            samples: &mut self.sample_deck,
+            strips: &mut self.stem_strips,
+        };
+        let filter = self.mixer.filter_settings();
+        self.channel_workers
+            .render(&mut channels, sources, filter, frames);
         for ch in 0..DECKS {
             if let Some(routing) = self.live[ch] {
                 let buf = &mut self.deck_buffers[ch][..len];
@@ -734,28 +755,26 @@ impl Renderer {
                 self.fx.process(ch, buf, &contexts[ch]);
                 continue;
             }
-            if self.sample_deck[ch].is_some() {
-                self.render_sample_channel(ch, len, &clock, &mut contexts[ch]);
-                continue;
-            }
-            let bpm = self.decks[ch].state().effective_bpm();
-            let from = self.decks[ch].beat_position();
-            let stems = self.decks[ch].has_stems();
-            if stems {
-                self.render_stems(ch, len);
+            self.take_output(ch, len);
+            let stems = if sources[ch] == Source::Sample {
+                if let Some(context) = self.sample_context(ch, sample_beats[ch]) {
+                    contexts[ch] = context;
+                }
+                true
             } else {
-                self.decks[ch].process(&mut self.deck_buffers[ch][..len]);
-            }
-            if let (Some(bpm), Some(beat), Some(beat_end)) =
-                (bpm, from, self.decks[ch].beat_position())
-                && moving(beat, beat_end)
-            {
-                contexts[ch] = backspn_fx::Context {
-                    bpm,
-                    beat,
-                    beat_end,
-                };
-            }
+                let (bpm, from, stems) = before[ch];
+                if let (Some(bpm), Some(beat), Some(beat_end)) =
+                    (bpm, from, self.decks[ch].beat_position())
+                    && moving(beat, beat_end)
+                {
+                    contexts[ch] = backspn_fx::Context {
+                        bpm,
+                        beat,
+                        beat_end,
+                    };
+                }
+                stems
+            };
             self.fx
                 .process(ch, &mut self.deck_buffers[ch][..len], &contexts[ch]);
             if stems {
@@ -1176,7 +1195,11 @@ fn open_input(info: &mut StreamInfo, renderer: &Arc<Mutex<Renderer>>) -> Option<
 impl Engine {
     pub fn start(config: &Config) -> Result<Self, Error> {
         let mut opened = open_device(config, None)?;
-        let (renderer, controller) = channel(opened.info.sample_rate);
+        let (renderer, controller) = channel_with_period(
+            opened.info.sample_rate,
+            ChannelWorkers::default_threads(),
+            opened.info.buffer_frames.unwrap_or(DEFAULT_BUFFER_FRAMES),
+        );
         let renderer = Arc::new(Mutex::new(renderer));
         let lost = Arc::new(AtomicBool::new(false));
         let stream = play(&mut opened, &renderer, &controller.stats, &lost)?;
