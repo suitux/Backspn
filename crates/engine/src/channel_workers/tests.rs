@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use backspn_sampler::{CellAudio, CellParams, Command as SampleCommand};
 
-use super::{parse_count, worker_count};
+use super::{ChannelWorkers, Priority, parse_count, worker_count};
 use crate::{
     Command, Controller, DeckCommand, Grid, Renderer, SampleDeckCommand, Stems, SyncCommand, Track,
     channel_with_workers,
@@ -137,6 +137,40 @@ fn a_channel_that_fails_on_any_thread_comes_back_and_plays_on() {
     }
     assert!(heard > 0.1, "the decks play on: {heard}");
     assert!(controller.state().decks[0].playing);
+}
+
+#[test]
+fn turning_side_by_side_off_and_on_while_playing_changes_no_sample() {
+    let (mut serial, mut serial_control) = engine(0);
+    let (mut switched, mut switched_control) = engine(3);
+    let mut expected = [0.0f32; 4 * BLOCK];
+    let mut got = [0.0f32; 4 * BLOCK];
+    for b in 0..240 {
+        for command in events(b) {
+            serial_control.send(command).unwrap();
+        }
+        for command in events(b) {
+            switched_control.send(command).unwrap();
+        }
+        match b {
+            60 => switched_control.send(Command::SideBySide(false)).unwrap(),
+            150 => switched_control.send(Command::SideBySide(true)).unwrap(),
+            _ => {}
+        }
+        serial.render(&mut expected, 4, Some((2, 3)));
+        switched.render(&mut got, 4, Some((2, 3)));
+        let same = expected
+            .iter()
+            .zip(&got)
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+        assert!(same, "block {b} differs");
+    }
+}
+
+#[test]
+fn workers_at_any_priority_take_channels_from_the_first_block() {
+    let workers = ChannelWorkers::new(RATE, 2, BLOCK as u32, Priority::Any);
+    assert_eq!(workers.shared.ready.load(Ordering::Acquire), 2);
 }
 
 #[test]

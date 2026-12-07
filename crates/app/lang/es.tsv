@@ -419,6 +419,8 @@ Same genre	Mismo género
 Hide played	Ocultar las tocadas
 Master in mono	Master en mono
 Monitor (headphones) in mono	Monitor (auriculares) en mono
+Render the decks on several cores	Procesar los decks en varios núcleos
+Each playing deck renders on a core of its own. Turn it off if the audio drops out: one core then renders every deck.	Cada deck que suena se procesa en un núcleo propio. Desactívalo si el audio se corta: un solo núcleo procesa entonces todos los decks.
 With SLIP, the track runs on while paused	Con SLIP, la pista sigue corriendo en pausa
 When the tempo master stops, a playing deck takes over	Cuando el tempo master para, un deck que toca toma el relevo
 Only on air decks can be tempo master	Solo los decks al aire pueden ser tempo master

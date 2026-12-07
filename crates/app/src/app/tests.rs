@@ -327,6 +327,26 @@ fn jogging_a_synced_deck_leaves_its_phase_lock() {
 }
 
 #[test]
+fn the_several_cores_setting_reaches_the_engine() {
+    use backspn_engine::Command;
+    let mut h = Harness::new("cores");
+    let sent = |app: &App| {
+        app.outbox.iter().rev().find_map(|c| match c {
+            Command::SideBySide(on) => Some(*on),
+            _ => None,
+        })
+    };
+    assert!(h.app.settings.decks_on_several_cores, "on by default");
+    h.app.outbox.clear();
+    h.app.send_mixer_settings();
+    assert_eq!(sent(&h.app), Some(true));
+    h.app.settings.decks_on_several_cores = false;
+    h.app.outbox.clear();
+    h.app.send_mixer_settings();
+    assert_eq!(sent(&h.app), Some(false));
+}
+
+#[test]
 fn seek_moves_the_playhead_to_a_share_of_the_track() {
     use backspn_engine::{Command, DeckCommand};
     let mut h = Harness::new("seek");

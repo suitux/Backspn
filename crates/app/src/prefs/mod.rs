@@ -505,6 +505,15 @@ impl Prefs {
             ))
             .weak(),
         );
+        crate::widgets::check(
+            ui,
+            &mut s.decks_on_several_cores,
+            "Render the decks on several cores",
+        )
+        .on_hover_text(crate::i18n::tr(
+            "Each playing deck renders on a core of its own. Turn it off if the audio drops out: \
+             one core then renders every deck.",
+        ));
         restart
     }
 

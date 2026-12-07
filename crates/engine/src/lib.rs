@@ -48,6 +48,7 @@ use backspn_sync::midi_clock_in::ClockReceiver;
 pub use backspn_sync::{
     Command as SyncCommand, DEFAULT_CLOCK_BPM, MAX_CLOCK_BPM, MIN_CLOCK_BPM, SyncState,
 };
+pub use channel_workers::Priority;
 use channel_workers::{ChannelWorkers, Channels, Source};
 use metronome::Metronome;
 pub use midi_clock::{
@@ -131,6 +132,9 @@ pub enum Command {
     LoopRecorderCopy(Box<loop_recorder::LoopCopy>),
     MidiClock(MidiClockCommand),
     SampleDeck(usize, SampleDeckCommand),
+    /// Whether the channels render side by side on the worker threads (they
+    /// do at start) or all on the audio thread.
+    SideBySide(bool),
 }
 
 #[derive(Debug)]
@@ -302,16 +306,17 @@ pub fn channel(sample_rate: u32) -> (Renderer, Controller) {
 /// thread (`channel` starts one per channel beyond the audio thread's, as
 /// the cores allow). For tests and measures.
 pub fn channel_with_workers(sample_rate: u32, workers: usize) -> (Renderer, Controller) {
-    channel_with_period(sample_rate, workers, DEFAULT_BUFFER_FRAMES)
+    channel_with_period(sample_rate, workers, DEFAULT_BUFFER_FRAMES, Priority::Any)
 }
 
 /// `channel_with_workers` for a device that calls back every
 /// `period_frames` frames: the workers' real-time priority is set for that
-/// period.
+/// period, and a worker takes channels as `priority` says.
 pub fn channel_with_period(
     sample_rate: u32,
     workers: usize,
     period_frames: u32,
+    priority: Priority,
 ) -> (Renderer, Controller) {
     let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
     let (gc_tx, gc_rx) = rtrb::RingBuffer::new(GARBAGE_CAPACITY);
@@ -343,7 +348,7 @@ pub fn channel_with_period(
         record_dropped: 0,
         stem_strips: std::array::from_fn(|_| StemStrip::new(f64::from(sample_rate))),
         stem_masters: std::array::from_fn(|_| None),
-        channel_workers: ChannelWorkers::new(sample_rate, workers, period_frames),
+        channel_workers: ChannelWorkers::new(sample_rate, workers, period_frames, priority),
         midi_clock: ClockSender::default(),
         midi_clock_tap: None,
         midi_clock_in: ClockReceiver::default(),
@@ -476,6 +481,7 @@ impl Renderer {
                     }
                 }
                 Command::Mixer(command) => self.mixer.handle(command),
+                Command::SideBySide(on) => self.channel_workers.set_side_by_side(on),
                 Command::Sync(command) => self.sync.handle(command),
                 Command::Fx(command) => {
                     if let Some(old) = self.fx.handle(command) {
@@ -1199,6 +1205,7 @@ impl Engine {
             opened.info.sample_rate,
             ChannelWorkers::default_threads(),
             opened.info.buffer_frames.unwrap_or(DEFAULT_BUFFER_FRAMES),
+            Priority::RealTime,
         );
         let renderer = Arc::new(Mutex::new(renderer));
         let lost = Arc::new(AtomicBool::new(false));

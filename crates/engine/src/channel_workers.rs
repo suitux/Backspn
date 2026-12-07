@@ -19,7 +19,8 @@
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::Thread;
 
 use backspn_deck::{Deck, STEMS};
@@ -163,6 +164,20 @@ struct Shared {
     todo: ArrayQueue<Box<ChannelWork>>,
     done: ArrayQueue<Box<ChannelWork>>,
     stop: AtomicBool,
+    /// Workers that take channels.
+    ready: AtomicUsize,
+}
+
+/// What a worker needs to take channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    /// Real-time priority, like the audio thread's: a worker that does not
+    /// get it takes nothing, since any other program could hold it, and
+    /// the block with it, back. With none left the audio thread renders
+    /// every channel.
+    RealTime,
+    /// Whatever it gets. For tests and measures.
+    Any,
 }
 
 /// The worker threads and every channel's rendering box.
@@ -170,6 +185,8 @@ pub(crate) struct ChannelWorkers {
     shared: Arc<Shared>,
     threads: Box<[Thread]>,
     work: [Option<Box<ChannelWork>>; DECKS],
+    /// Off: the audio thread renders every channel.
+    side_by_side: bool,
 }
 
 impl std::fmt::Debug for ChannelWorkers {
@@ -185,34 +202,52 @@ impl ChannelWorkers {
     /// channel), at real-time priority for a device calling back every
     /// `period_frames` frames. Allocates and spawns: never on the audio
     /// thread.
-    pub(crate) fn new(sample_rate: u32, threads: usize, period_frames: u32) -> Self {
+    pub(crate) fn new(
+        sample_rate: u32,
+        threads: usize,
+        period_frames: u32,
+        priority: Priority,
+    ) -> Self {
         let shared = Arc::new(Shared {
             todo: ArrayQueue::new(DECKS),
             done: ArrayQueue::new(DECKS),
             stop: AtomicBool::new(false),
+            ready: AtomicUsize::new(0),
         });
-        let threads = (0..threads)
+        let threads: Box<[Thread]> = (0..threads)
             .filter_map(|i| {
                 let shared = Arc::clone(&shared);
                 std::thread::Builder::new()
                     .name(format!("backspn-channel-{i}"))
-                    .spawn(move || work(&shared, sample_rate, period_frames))
+                    .spawn(move || work(&shared, sample_rate, period_frames, priority))
                     .inspect_err(|e| log::error!("could not start channel worker {i}: {e}"))
                     .ok()
                     .map(|handle| handle.thread().clone())
             })
             .collect();
+        if priority == Priority::Any {
+            // Counted here, not as each one starts: the same from the first block.
+            shared.ready.store(threads.len(), Ordering::Release);
+        }
         Self {
             shared,
             threads,
             work: std::array::from_fn(|i| Some(Box::new(ChannelWork::new(i, sample_rate)))),
+            side_by_side: true,
         }
+    }
+
+    /// Whether the workers take channels (they do at start); off, the audio
+    /// thread renders every channel and the workers sleep.
+    pub(crate) fn set_side_by_side(&mut self, on: bool) {
+        self.side_by_side = on;
     }
 
     /// The workers to start by default (`worker_count`) on this machine.
     pub(crate) fn default_threads() -> usize {
+        static PERFORMANCE: OnceLock<Option<usize>> = OnceLock::new();
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        worker_count(cores, performance_cores())
+        worker_count(cores, *PERFORMANCE.get_or_init(performance_cores))
     }
 
     /// Renders `frames` frames of every channel's `sources`, side by side
@@ -231,7 +266,9 @@ impl ChannelWorkers {
             Source::Deck => channels.decks[i].state().loaded,
             Source::Sample => true,
         });
-        let side_by_side = !self.threads.is_empty() && busy.iter().filter(|&&b| b).count() > 1;
+        let side_by_side = self.side_by_side
+            && self.shared.ready.load(Ordering::Acquire) > 0
+            && busy.iter().filter(|&&b| b).count() > 1;
         let mut sent = 0usize;
         for i in 0..DECKS {
             let Some(work) = &mut self.work[i] else {
@@ -363,12 +400,22 @@ fn parse_count(text: &str) -> Option<usize> {
     text.trim().parse().ok().filter(|&n| n > 0)
 }
 
-fn work(shared: &Shared, sample_rate: u32, period_frames: u32) {
+fn work(shared: &Shared, sample_rate: u32, period_frames: u32, priority: Priority) {
     // Real-time priority like the audio thread's, so that other programs do
     // not hold a channel back.
-    let _real_time =
-        audio_thread_priority::promote_current_thread_to_real_time(period_frames, sample_rate)
-            .inspect_err(|e| log::warn!("channel worker without real-time priority: {e}"));
+    let real_time =
+        audio_thread_priority::promote_current_thread_to_real_time(period_frames, sample_rate);
+    match (&real_time, priority) {
+        (Err(e), Priority::RealTime) => {
+            log::warn!("channel worker without real-time priority, not used: {e}");
+            return;
+        }
+        (Err(e), Priority::Any) => log::warn!("channel worker without real-time priority: {e}"),
+        (Ok(_), Priority::RealTime) => {
+            shared.ready.fetch_add(1, Ordering::AcqRel);
+        }
+        (Ok(_), Priority::Any) => {}
+    }
     loop {
         while let Some(mut work) = shared.todo.pop() {
             work.run_caught();

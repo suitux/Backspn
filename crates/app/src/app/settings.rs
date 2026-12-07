@@ -326,6 +326,8 @@ impl App {
                 .push(Command::LoopRecorder(LoopRecorderCommand::Source(source)));
         }
         let s = &self.settings;
+        self.outbox
+            .push(Command::SideBySide(s.decks_on_several_cores));
         self.outbox.extend(
             [
                 MixerCommand::FilterModel(s.filter_model),
@@ -420,6 +422,7 @@ fn mixer_settings_changed(before: &Settings, s: &Settings) -> bool {
     s.filter_model != before.filter_model
         || (s.filter_resonance - before.filter_resonance).abs() > f32::EPSILON
         || s.master_mono != before.master_mono
+        || s.decks_on_several_cores != before.decks_on_several_cores
         || s.monitor_mono != before.monitor_mono
         || (s.headroom_db - before.headroom_db).abs() > f32::EPSILON
         || s.headroom_on_meters != before.headroom_on_meters
