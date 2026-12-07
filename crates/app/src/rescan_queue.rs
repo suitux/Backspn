@@ -96,8 +96,7 @@ impl RescanQueue {
         let done: Vec<_> = self
             .channel
             .as_ref()
-            .map(|(_, rx)| rx.try_iter().collect())
-            .unwrap_or_default();
+            .map_or_default(|(_, rx)| rx.try_iter().collect());
         for (_, outcome) in &done {
             self.finished += 1;
             match outcome {

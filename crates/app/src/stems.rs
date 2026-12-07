@@ -195,13 +195,13 @@ pub fn load(path: &Path, output_rate: u32) -> Result<StemLoad, String> {
         let header = backspn_formats::bstem::header(&bytes);
         (
             StemMasterSettings::default(),
-            header.map(|h| h.stems).unwrap_or_default(),
+            header.map_or_default(|h| h.stems),
         )
     } else {
         let meta = backspn_formats::stem::metadata(&bytes);
         (
-            meta.as_ref().map(mastering).unwrap_or_default(),
-            meta.map(|m| m.stems).unwrap_or_default(),
+            meta.as_ref().map_or_default(mastering),
+            meta.map_or_default(|m| m.stems),
         )
     };
     drop(bytes);

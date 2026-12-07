@@ -26,11 +26,7 @@ impl Controls {
         }
         match midi::Output::open(name) {
             Ok(mut port) => {
-                for message in self
-                    .port_messages(name)
-                    .map(|m| m.on_connect())
-                    .unwrap_or_default()
-                {
+                for message in self.port_messages(name).map_or_default(|m| m.on_connect()) {
                     if let Err(e) = port.send(message) {
                         log::warn!("MIDI output {name}: {e}");
                     }
@@ -113,8 +109,7 @@ impl Controls {
             let mut modifiers = self
                 .sources
                 .get(&led.port.name)
-                .map(|s| s.modifiers)
-                .unwrap_or_default();
+                .map_or_default(|s| s.modifiers);
             let outputs: Vec<OutMapping> = self
                 .set
                 .outputs

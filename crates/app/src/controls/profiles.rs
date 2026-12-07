@@ -49,8 +49,7 @@ fn unmapped_known(
 pub(super) fn user_dir() -> std::path::PathBuf {
     super::mappings_path()
         .parent()
-        .map(|d| d.join("Profiles"))
-        .unwrap_or_default()
+        .map_or_default(|d| d.join("Profiles"))
 }
 
 impl Controls {
