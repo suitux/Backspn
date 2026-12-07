@@ -287,6 +287,8 @@ Previous cue	Cue anterior
 Next cue	Cue siguiente
 Store the cue point or loop on the next free hotcue	Guarda el cue o el loop en el siguiente hotcue libre
 Then click a hotcue to store the cue point or loop on it	Luego haz clic en un hotcue para guardar en él el cue o el loop
+Set Section Cues	Poner cues de sección
+Hotcues where the drops and breaks start, in the free slots	Hotcues donde empiezan los drops y los breaks, en los huecos libres
 Lock the track's beatgrid and tempo	Bloquear la rejilla y el tempo de la pista
 Tap the beats: every fourth tap sets the tempo and grid	Marca los beats: cada cuarto toque fija el tempo y la rejilla
 Reset the beatgrid of this track?	¿Restablecer la rejilla de esta pista?

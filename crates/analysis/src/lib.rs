@@ -2,6 +2,8 @@ pub mod key;
 mod key_model;
 pub mod loudness;
 pub mod onset;
+mod peaks;
+pub mod sections;
 pub mod signal;
 mod stft;
 pub mod tap;

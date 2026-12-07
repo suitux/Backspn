@@ -77,6 +77,8 @@ impl DeckView {
             let shown = selected_index
                 .and_then(|i| entries.iter().find(|(j, _)| *j == i))
                 .map_or("---", |(_, e)| e.as_str());
+            let mut find_sections = false;
+            let can_find = state.loaded && state.grid.is_some() && !self.finding_sections();
             select(("cue list", deck), shown)
                 .width(110.0)
                 .show(ui, |ui| {
@@ -88,7 +90,17 @@ impl DeckView {
                             events.push(DeckEvent::CuePick { deck, index: *i });
                         }
                     }
+                    ui.separator();
+                    find_sections = ui
+                        .add_enabled(can_find, Button::new(tr("Set Section Cues")))
+                        .on_hover_text(tr(
+                            "Hotcues where the drops and breaks start, in the free slots",
+                        ))
+                        .clicked();
                 });
+            if find_sections && let Some(grid) = state.grid {
+                self.find_sections(grid, ui.ctx());
+            }
             let mut name = self
                 .cue_name
                 .clone()

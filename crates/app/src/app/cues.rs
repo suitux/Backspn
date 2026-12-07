@@ -1,3 +1,4 @@
+use backspn_analysis::sections::Section;
 use backspn_control::{Action, Trigger};
 use backspn_engine::{Command, CueKind, DECKS, DeckCommand, EngineState};
 
@@ -87,6 +88,21 @@ impl App {
             self.outbox
                 .push(Command::Deck(deck, DeckCommand::JumpToCue(point)));
         }
+    }
+
+    /// Sets the drops and breaks found in a deck's track as its section
+    /// cues, beside the user's hotcues.
+    pub(crate) fn set_section_cues(&mut self, deck: usize, found: &[Section], beat_s: f64) {
+        let Some(cues) = self.decks[deck].cues_mut() else {
+            return;
+        };
+        if !cues.set_section_cues(found, beat_s) {
+            return;
+        }
+        let hotcues = cues.hotcues();
+        self.outbox
+            .push(Command::Deck(deck, DeckCommand::SetHotcues(hotcues)));
+        self.save_cues(deck);
     }
 
     pub(crate) fn rename_cue(&mut self, deck: usize, name: &str) {

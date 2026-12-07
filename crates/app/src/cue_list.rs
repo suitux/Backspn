@@ -1,6 +1,9 @@
 use backspn_engine::{CueKind, DeckState, HOTCUES, HotcuePoint};
 use backspn_library::CuePoint;
 
+use backspn_analysis::sections::Section;
+
+use crate::section_cues;
 use crate::track_store::HotcueSet;
 
 const NEW_NAME: &str = "n.n.";
@@ -221,6 +224,24 @@ impl CueList {
         cue.kind = kind;
         if let Some(len) = loop_s.filter(|_| kind == CuePoint::LOOP) {
             cue.len_s = len;
+        }
+        true
+    }
+
+    /// Sets `found` as section cues, a beat being `beat_s` long
+    /// ([`section_cues::plan`]): the earlier ones go, the user's cues stay.
+    /// Returns whether the cues changed.
+    pub fn set_section_cues(&mut self, found: &[Section], beat_s: f64) -> bool {
+        let existing: Vec<CuePoint> = self.cues().cloned().collect();
+        let Some(added) = section_cues::plan(&existing, found, beat_s) else {
+            return false;
+        };
+        if self.selected_cue().is_some_and(section_cues::is_auto) {
+            self.selected = None;
+        }
+        self.cues.retain(|(_, c)| !section_cues::is_auto(c));
+        for cue in added {
+            self.insert(cue);
         }
         true
     }
