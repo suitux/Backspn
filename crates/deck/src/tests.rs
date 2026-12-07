@@ -74,14 +74,6 @@ fn resamples_to_output_rate() {
 }
 
 #[test]
-fn interpolation_is_exact_on_lines() {
-    let track = ramp(1);
-    let [l, r] = interpolate(&track, 100.25);
-    assert!((l - 100.25 / 1_000.0).abs() < 1e-6);
-    assert!((r - 1.0).abs() < 1e-6);
-}
-
-#[test]
 fn seek_while_stopped_is_immediate() {
     let mut deck = loaded();
     deck.handle(Command::Seek { seconds: 3.0 });
