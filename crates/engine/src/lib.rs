@@ -42,6 +42,7 @@ pub mod loop_recorder;
 mod metronome;
 mod midi_clock;
 mod record;
+mod sample_out;
 use backspn_sync::Sync;
 use backspn_sync::midi_clock::ClockSender;
 use backspn_sync::midi_clock_in::ClockReceiver;
@@ -70,7 +71,7 @@ pub enum Error {
     NoDevice,
     #[error("output device {0:?} not found")]
     DeviceNotFound(String),
-    #[error("device only offers {0} samples; f32 output is required")]
+    #[error("device only offers {0} samples, which the output cannot be written in")]
     UnsupportedFormat(SampleFormat),
     #[error("audio backend error: {0}")]
     Backend(#[from] cpal::Error),
@@ -1051,29 +1052,55 @@ impl std::fmt::Debug for Engine {
 struct Opened {
     device: cpal::Device,
     config: StreamConfig,
+    format: SampleFormat,
     info: StreamInfo,
 }
 
 fn open_device(config: &Config, rate: Option<u32>) -> Result<Opened, Error> {
     let host = cpal::default_host();
-    let device = match &config.device {
-        None => host.default_output_device().ok_or(Error::NoDevice)?,
-        Some(name) => host
-            .output_devices()?
-            .find(|d| d.description().is_ok_and(|desc| desc.name() == name))
-            .ok_or_else(|| Error::DeviceNotFound(name.clone()))?,
+    let Some(name) = &config.device else {
+        let device = host.default_output_device().ok_or(Error::NoDevice)?;
+        return open_output(device, config, rate);
     };
+    // One sound card can be listed several times under one name (reached
+    // directly, or through the system's conversions): the first entry that
+    // opens is used, and the first failure is the one reported.
+    let mut failed = None;
+    for device in host
+        .output_devices()?
+        .filter(|d| d.description().is_ok_and(|desc| desc.name() == name))
+    {
+        match open_output(device, config, rate) {
+            Ok(opened) => return Ok(opened),
+            Err(e) => {
+                log::warn!("output device {name:?} did not open: {e}");
+                failed.get_or_insert(e);
+            }
+        }
+    }
+    Err(failed.unwrap_or_else(|| Error::DeviceNotFound(name.clone())))
+}
+
+fn open_output(device: cpal::Device, config: &Config, rate: Option<u32>) -> Result<Opened, Error> {
     let device_name = device
         .description()
         .map_or_else(|_| "unknown".to_owned(), |d| d.name().to_owned());
     let default = device.default_output_config()?;
-    if default.sample_format() != SampleFormat::F32 {
-        return Err(Error::UnsupportedFormat(default.sample_format()));
-    }
-    let offered: Vec<_> = device.supported_output_configs().map_or_default(|c| {
-        c.filter(|c| c.sample_format() == SampleFormat::F32)
-            .collect()
-    });
+    let offered: Vec<_> = device
+        .supported_output_configs()
+        .map_or_default(Iterator::collect);
+    let format = sample_out::best(
+        &offered
+            .iter()
+            .map(cpal::SupportedStreamConfigRange::sample_format)
+            .chain([default.sample_format()])
+            .collect::<Vec<_>>(),
+    )
+    .ok_or_else(|| Error::UnsupportedFormat(default.sample_format()))?;
+    let offered: Vec<_> = offered
+        .into_iter()
+        .filter(|c| c.sample_format() == format)
+        .collect();
     // An aggregate device's default format can describe only its first
     // subdevice, while the offered configurations count every channel.
     let channels = output_channels(
@@ -1087,12 +1114,13 @@ fn open_device(config: &Config, rate: Option<u32>) -> Result<Opened, Error> {
         .into_iter()
         .filter(|c| c.channels() == channels)
         .collect();
-    let current = if channels == default.channels() {
+    let current = if channels == default.channels() && default.sample_format() == format {
         default
     } else {
         ranges
             .iter()
             .find_map(|c| c.try_with_sample_rate(default.sample_rate()))
+            .or_else(|| ranges.first().map(|c| c.with_max_sample_rate()))
             .unwrap_or(default)
     };
     let sample_rates = offered_rates(
@@ -1114,6 +1142,10 @@ fn open_device(config: &Config, rate: Option<u32>) -> Result<Opened, Error> {
     let buffer_size = buffer_range.map_or(BufferSize::Default, |(min, max)| {
         BufferSize::Fixed(requested.clamp(min, max))
     });
+    let format = supported.sample_format();
+    if !sample_out::writable(format) {
+        return Err(Error::UnsupportedFormat(format));
+    }
     let stream_config = StreamConfig {
         buffer_size,
         ..supported.config()
@@ -1134,9 +1166,42 @@ fn open_device(config: &Config, rate: Option<u32>) -> Result<Opened, Error> {
     Ok(Opened {
         device,
         config: stream_config,
+        format,
         info,
     })
 }
+
+/// What the audio callback needs to render one buffer.
+struct Callback {
+    renderer: Arc<Mutex<Renderer>>,
+    stats: Arc<Stats>,
+    channels: usize,
+    monitor: Option<(usize, usize)>,
+}
+
+impl Callback {
+    fn render(&self, out: &mut [f32], info: &cpal::OutputCallbackInfo) {
+        let ts = info.timestamp();
+        let latency = ts.playback.checked_duration_since(ts.callback);
+        if let Some(latency) = latency {
+            let nanos = u64::try_from(latency.as_nanos()).unwrap_or(u64::MAX);
+            self.stats.output_latency_ns.store(nanos, Ordering::Relaxed);
+        }
+        match self.renderer.try_lock() {
+            Ok(mut r) => {
+                if let Some(latency) = latency {
+                    r.set_output_latency(latency);
+                }
+                r.render(out, self.channels, self.monitor);
+            }
+            Err(_) => out.fill(0.0),
+        }
+    }
+}
+
+/// The frames rendered at once for a device that takes integer samples; a
+/// longer device buffer is rendered in several goes.
+const CONVERTED_FRAMES: usize = 4 * MAX_BLOCK_FRAMES;
 
 fn play(
     opened: &mut Opened,
@@ -1144,35 +1209,72 @@ fn play(
     stats: &Arc<Stats>,
     lost: &Arc<AtomicBool>,
 ) -> Result<cpal::Stream, Error> {
-    let (stats, error_stats) = (Arc::clone(stats), Arc::clone(stats));
-    let (renderer, lost) = (Arc::clone(renderer), Arc::clone(lost));
-    let channel_count = usize::from(opened.info.channels);
-    let monitor_channels = opened
-        .info
-        .monitor
-        .map(|(l, r)| (usize::from(l), usize::from(r)));
-    let stream = opened.device.build_output_stream::<f32, _, _>(
-        opened.config,
+    let callback = Callback {
+        renderer: Arc::clone(renderer),
+        stats: Arc::clone(stats),
+        channels: usize::from(opened.info.channels),
+        monitor: opened
+            .info
+            .monitor
+            .map(|(l, r)| (usize::from(l), usize::from(r))),
+    };
+    let stream = match opened.format {
+        SampleFormat::F32 => build_stream::<f32, _>(
+            opened,
+            move |data, info| callback.render(data, info),
+            stats,
+            lost,
+        ),
+        SampleFormat::I32 => build_converted::<i32>(opened, callback, stats, lost),
+        SampleFormat::I24 => build_converted::<cpal::I24>(opened, callback, stats, lost),
+        SampleFormat::I16 => build_converted::<i16>(opened, callback, stats, lost),
+        other => return Err(Error::UnsupportedFormat(other)),
+    }?;
+    stream.play()?;
+    if let Ok(n) = stream.buffer_size() {
+        opened.info.buffer_frames = Some(n);
+    }
+    Ok(stream)
+}
+
+fn build_converted<T: sample_out::IntSample>(
+    opened: &Opened,
+    callback: Callback,
+    stats: &Arc<Stats>,
+    lost: &Arc<AtomicBool>,
+) -> Result<cpal::Stream, Error> {
+    let mut rendered = vec![0.0f32; CONVERTED_FRAMES * callback.channels.max(1)];
+    build_stream::<T, _>(
+        opened,
         move |data, info| {
-            let ts = info.timestamp();
-            if let Some(latency) = ts.playback.checked_duration_since(ts.callback) {
-                let nanos = u64::try_from(latency.as_nanos()).unwrap_or(u64::MAX);
-                stats.output_latency_ns.store(nanos, Ordering::Relaxed);
-            }
-            let latency = ts.playback.checked_duration_since(ts.callback);
-            match renderer.try_lock() {
-                Ok(mut r) => {
-                    if let Some(latency) = latency {
-                        r.set_output_latency(latency);
-                    }
-                    r.render(data, channel_count, monitor_channels);
-                }
-                Err(_) => data.fill(0.0),
+            for part in data.chunks_mut(rendered.len()) {
+                let rendered = &mut rendered[..part.len()];
+                callback.render(rendered, info);
+                sample_out::convert(rendered, part);
             }
         },
+        stats,
+        lost,
+    )
+}
+
+fn build_stream<T, D>(
+    opened: &Opened,
+    data: D,
+    stats: &Arc<Stats>,
+    lost: &Arc<AtomicBool>,
+) -> Result<cpal::Stream, Error>
+where
+    T: cpal::SizedSample,
+    D: FnMut(&mut [T], &cpal::OutputCallbackInfo) + Send + 'static,
+{
+    let (stats, lost) = (Arc::clone(stats), Arc::clone(lost));
+    Ok(opened.device.build_output_stream::<T, _, _>(
+        opened.config,
+        data,
         move |err| match err.kind() {
             ErrorKind::Xrun => {
-                error_stats.xruns.fetch_add(1, Ordering::Relaxed);
+                stats.xruns.fetch_add(1, Ordering::Relaxed);
             }
             ErrorKind::DeviceNotAvailable => {
                 log::warn!("audio device lost: {err}");
@@ -1181,12 +1283,7 @@ fn play(
             _ => log::error!("audio stream error: {err}"),
         },
         None,
-    )?;
-    stream.play()?;
-    if let Ok(n) = stream.buffer_size() {
-        opened.info.buffer_frames = Some(n);
-    }
-    Ok(stream)
+    )?)
 }
 
 fn open_input(info: &mut StreamInfo, renderer: &Arc<Mutex<Renderer>>) -> Option<cpal::Stream> {
