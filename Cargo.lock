@@ -726,6 +726,7 @@ version = "0.0.41"
 dependencies = [
  "backspn-analysis",
  "backspn-decode",
+ "log",
  "objc2-foundation 0.3.2",
  "ort",
  "realfft",
