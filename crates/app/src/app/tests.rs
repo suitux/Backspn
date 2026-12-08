@@ -419,6 +419,29 @@ fn the_auto_master_setting_reaches_the_engine() {
 }
 
 #[test]
+fn an_external_mixer_that_takes_the_master_plays_at_full() {
+    let mut h = Harness::new("external-master");
+    let state = h.app.engine_state();
+    h.app
+        .execute(Action::MasterVolume, Trigger::Set(0.0), &state);
+    h.frame();
+    h.frame();
+    assert!(h.app.engine_state().mixer.master_volume.abs() < 1e-6);
+    h.app.settings.external_mixer.on = true;
+    h.app.send_mixer_settings();
+    h.frame();
+    h.frame();
+    let sent = h.app.engine_state().mixer.master_volume;
+    assert!((sent - 1.0).abs() < 1e-6, "the level left low: {sent}");
+    h.app.settings.external_mixer.master_volume_control = true;
+    h.app.send_mixer_settings();
+    h.frame();
+    h.frame();
+    let sent = h.app.engine_state().mixer.master_volume;
+    assert!(sent.abs() < 1e-6, "the knob's level is back: {sent}");
+}
+
+#[test]
 fn a_controller_cuts_an_eq_band_and_brings_it_back() {
     let mut h = Harness::new("eq-kill");
     let state = h.app.engine_state();

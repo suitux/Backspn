@@ -298,7 +298,13 @@ impl MixerView {
             self.crossfader = MixerState::default().crossfader;
             out.extend(self.all_commands());
         }
+        let master = self.sent_master();
         self.lock = lock;
+        if (self.sent_master() - master).abs() > f32::EPSILON {
+            out.push(Command::Mixer(MixerCommand::MasterVolume(
+                self.sent_master(),
+            )));
+        }
     }
 
     fn fx_commands(&self, i: usize, out: &mut Vec<Command>) {
@@ -494,9 +500,12 @@ impl MixerView {
         }
     }
 
-    /// The master level the engine applies.
+    /// The master level the engine applies: full while the level is set
+    /// elsewhere (a controller's MAIN knob, or an external mixer that takes
+    /// the master over), so a saved level that cannot be moved never
+    /// attenuates the output.
     fn sent_master(&self) -> f32 {
-        if self.hardware_main.on {
+        if self.hardware_main.on || self.lock.master {
             1.0
         } else {
             self.master
@@ -1164,6 +1173,30 @@ mod tests {
         assert!(out.is_empty(), "{out:?}");
         m.apply(Action::Filter { channel: 0 }, Trigger::Set(0.9), &mut out);
         assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn a_locked_master_plays_at_full_and_the_saved_level_comes_back() {
+        let mut m = MixerView::new();
+        let mut out = Vec::new();
+        m.apply(Action::MasterVolume, Trigger::Set(0.0), &mut out);
+        out.clear();
+        let locked = MixerLock {
+            master: true,
+            ..MixerLock::default()
+        };
+        m.set_lock(locked, &mut out);
+        assert_eq!(mixer(&out), [MixerCommand::MasterVolume(1.0)]);
+        assert!(m.all_commands().iter().any(|c| matches!(
+            c,
+            Command::Mixer(MixerCommand::MasterVolume(v)) if (*v - 1.0).abs() < 1e-6
+        )));
+        assert!(m.status().master_volume.abs() < 1e-6, "saved as it was");
+        out.clear();
+        m.set_lock(locked, &mut out);
+        assert!(out.is_empty(), "no repeat while it stays locked");
+        m.set_lock(MixerLock::default(), &mut out);
+        assert_eq!(mixer(&out), [MixerCommand::MasterVolume(0.0)]);
     }
 
     #[test]
