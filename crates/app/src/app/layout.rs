@@ -379,12 +379,11 @@ impl App {
                 ui.label(RichText::new("●").color(dot).size(10.0));
                 ui.label(dim(format!("{health} · {}", info.device)));
                 ui.label(dim(format!(
-                    "{} Hz · {} · {:.1} ms · load {:.1} %",
+                    "{} Hz · {} · {:.1} ms",
                     info.sample_rate,
                     info.buffer_frames
                         .map_or_else(|| "?".into(), |f| format!("{f} samples")),
                     stats.output_latency.as_secs_f64() * 1e3,
-                    stats.load_permille as f64 / 10.0,
                 )));
                 ui.label(dim(format!(
                     "xruns {} · overruns {}",
@@ -393,6 +392,11 @@ impl App {
                 ui.label(dim(info.monitor.map_or_else(
                     || "phones: none (2-channel device)".to_owned(),
                     |(l, r)| format!("phones: outputs {}/{}", l + 1, r + 1),
+                )));
+                // Last: its width changes all the time, and nothing sits after it.
+                ui.label(dim(format!(
+                    "load {:.1} %",
+                    stats.load_permille as f64 / 10.0
                 )));
             }
             Err(e) => {
